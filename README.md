@@ -1,62 +1,98 @@
 # FinSight
-FinSight gives you a unified view of all your financial accounts—banking, credit cards, investments, 401k, and HSA—while analyzing annual trends and forecasting future balances. It turns your financial data into clear insights so you can plan with confidence.
 
-## FinSight Analytics & Forecasting
+FinSight is a .NET 10 Blazor Web App for personal finance analysis: transaction import, categorization, transfer tracking, annual estimates, retirement what-if projections, and PDF reporting.
 
-A .NET 10 Blazor Web App (Fluent UI) for importing account CSVs, categorizing
-transactions, linking payments, and generating PDF reports.
+## What the codebase does
 
-### Tech stack & decisions
-- **.NET 10**, Blazor Web App (Interactive Server render mode).
-- **Fluent UI Blazor** (`Microsoft.FluentUI.AspNetCore.Components`) with a 3-theme
-  switcher (Light / Dark / Forest) via `FluentDesignTheme`.
-- **SQL Server** for storage (chosen over Cosmos DB: the data is relational —
-  payment links, category joins, and time-range report aggregations are SQL's strength).
-- **Data access:** ADO.NET (`Microsoft.Data.SqlClient`) using **stored procedures** and
-  `ExecuteReaderAsync`. **No Entity Framework Core.**
-- **Auth:** cookie authentication backed by stored-procedure credential validation,
-  with 30-minute idle timeout (5-minute warning). Passkey/WebAuthn is planned.
+- Imports account transactions from CSV into SQL Server using TVP-based bulk procedures.
+- Supports category management, including category types (`Expense`, `Income`, `Transfer`, `Investment`) and priority buckets for planning.
+- Tracks transaction attribution per person (`ForKind` / `ForUserId`) and transfer flow (`FromUserId` / `ToUserId`).
+- Provides planning pages:
+  - **Annual Estimate**: baseline expenses/income, custom entries (expense/income/transfer), and per-person filtering.
+  - **Retirement 401k What-If**: withdrawal simulation with COLA-adjusted expenses and finite custom income streams.
+  - **Asset Division** and **Spousal Support** analysis pages.
+- Generates PDFs for annual estimate, category summary, asset division, spousal support, and retirement what-if.
 
-### Solution layout
-| Project | Purpose |
+## Architecture
+
+| Path | Purpose |
 |---|---|
-| `src/FinSight.Core` | Domain models and repository interfaces |
-| `src/FinSight.Data` | ADO.NET repositories calling stored procedures |
-| `src/FinSight.Web`  | Blazor Web App (Fluent UI) |
-| `database/`         | SQL scripts: schema, stored procedures, seed data |
+| `src/FinSight.Core` | Domain models, enums, and repository interfaces |
+| `src/FinSight.Data` | ADO.NET + stored procedure repositories (`Microsoft.Data.SqlClient`) |
+| `src/FinSight.Web` | Blazor Server UI, endpoints, and app services |
+| `database/` | Ordered SQL scripts for schema, procedures, seed data, and incremental migrations |
 
-### Getting started
-1. Create and populate the database (LocalDB shown; adjust the connection string in
-   `src/FinSight.Web/appsettings.json` for SQL Server):
-   ```powershell
-   sqllocaldb start MSSQLLocalDB
-   sqlcmd -S "(localdb)\MSSQLLocalDB" -Q "IF DB_ID('FinSight') IS NULL CREATE DATABASE FinSight;"
-   sqlcmd -S "(localdb)\MSSQLLocalDB" -d FinSight -i database\01_Schema.sql
-   sqlcmd -S "(localdb)\MSSQLLocalDB" -d FinSight -i database\02_StoredProcedures.sql
-   sqlcmd -S "(localdb)\MSSQLLocalDB" -d FinSight -i database\03_SeedData.sql
-   sqlcmd -S "(localdb)\MSSQLLocalDB" -d FinSight -i database\04_ImportProcedures.sql
-   sqlcmd -S "(localdb)\MSSQLLocalDB" -d FinSight -i database\05_CategoryProcedures.sql
-   sqlcmd -S "(localdb)\MSSQLLocalDB" -d FinSight -i database\06_PaymentLinkProcedures.sql
-   sqlcmd -S "(localdb)\MSSQLLocalDB" -d FinSight -i database\07_UserAdminProcedures.sql
-   ```
-2. Run the app:
-   ```powershell
-   dotnet run --project src\FinSight.Web --launch-profile http
-   ```
-3. Sign in with the seeded administrator: **`admin` / `ChangeMe123!`** (change it after first login).
+### Key implementation details
 
-### Status
-Implemented and verified:
-- **Phase 1** scaffold: auth, layout (collapsible nav, avatar/profile popover, theme
-  switcher), idle timeout, splash, and the data-access plumbing.
-- **Phase 2** CSV import: account create/select, column-mapping wizard, TVP bulk import
-  with re-import dedup.
-- **Phase 3** categories: user-defined categories CRUD (with color picker) and inline
-  per-transaction category assignment.
-- **Phase 4** payment links: link a checking/savings payment to its matching credit card
-  payment, with auto-suggested matches (same amount, within 7 days), manual linking, and unlink.
-- **Phase 6** security admin: define security levels, configure per-page visibility, and
-  assign multiple security levels per user. Side-nav and feature pages enforce visibility.
+- **UI framework:** Fluent UI Blazor components.
+- **Hosting model:** Interactive Server render mode (Blazor Server-style app behavior).
+- **Data access:** Stored procedures only (no EF Core).
+- **Auth:** Cookie auth + page permission model; passkeys/WebAuthn supported via FIDO2 endpoints.
+- **Session behavior:** Idle timeout defaults to 30 minutes with a warning window.
 
-Remaining feature pages (PDF reports, passkey enrollment) are stubbed
-for subsequent phases.
+## Getting started (fresh clone)
+
+### 1. Prerequisites
+
+- .NET 10 SDK
+- SQL Server (LocalDB works fine for local dev)
+- `sqlcmd`
+
+### 2. Clone
+
+```powershell
+git clone https://github.com/RussellSmithGit/FinSight.git
+cd FinSight
+```
+
+### 3. Create the database
+
+```powershell
+sqllocaldb start MSSQLLocalDB
+sqlcmd -S "(localdb)\MSSQLLocalDB" -Q "IF DB_ID('FinSight') IS NULL CREATE DATABASE FinSight;"
+```
+
+### 4. Apply database scripts (all migrations)
+
+Run scripts in numeric order so the schema and stored procedures match the current code:
+
+```powershell
+Get-ChildItem .\database\*.sql | Sort-Object Name | ForEach-Object {
+  sqlcmd -S "(localdb)\MSSQLLocalDB" -d FinSight -i $_.FullName
+}
+```
+
+### 5. Configure app settings (if needed)
+
+Default connection string is in `src\FinSight.Web\appsettings.json`:
+
+```json
+"ConnectionStrings": {
+  "FinSight": "Server=(localdb)\\MSSQLLocalDB;Database=FinSight;Trusted_Connection=True;TrustServerCertificate=True;"
+}
+```
+
+If you use a different SQL Server instance, update this value.
+
+### 6. Build and run
+
+```powershell
+dotnet restore
+dotnet build .\src\FinSight.Web\FinSight.Web.csproj --no-restore --verbosity minimal
+dotnet run --project .\src\FinSight.Web\FinSight.Web.csproj
+```
+
+### 7. Sign in
+
+Seeded admin credentials (from seed scripts):
+
+- Username: `admin`
+- Password: `ChangeMe123!`
+
+Change the password after first login.
+
+## Developer notes
+
+- Prefer adding new DB changes as the next numbered script in `database\`.
+- Keep stored procedure result shapes in sync with repository mappers in `src\FinSight.Data`.
+- If you add a new secured page, wire page key, nav visibility, `RequirePage`, and DB page permission migration together.

@@ -1,0 +1,24 @@
+.grid-splash {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1.25rem;
+    padding: 2.5rem 1rem;
+    width: 100%;
+    min-height: 50vh;
+    color: var(--neutral-foreground-hint, #666);
+}
+
+.grid-splash__logo {
+    width: auto;
+    height: 140px;
+    max-width: 60%;
+    object-fit: contain;
+    margin-bottom: 0.5rem;
+}
+
+.grid-splash__msg {
+    font-size: 1.15rem;
+    font-weight: 600;
+}

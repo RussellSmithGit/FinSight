@@ -1,0 +1,327 @@
+.asset-page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.asset-card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.asset-card-summary {
+    color: var(--neutral-foreground-hint);
+    font-size: 0.85rem;
+    margin-left: 4px;
+}
+
+.asset-toolbar {
+    display: flex;
+    gap: 8px;
+}
+
+.asset-stock-valuation {
+    display: grid;
+    grid-template-columns: max-content max-content max-content;
+    gap: 10px;
+    align-items: end;
+    justify-content: start;
+    margin-top: 12px;
+}
+
+.asset-stock-field {
+    width: max-content;
+}
+
+/* ---- assignment editor table ---------------------------------------------- */
+.asset-div-grid {
+    overflow-x: auto;
+    margin-top: 12px;
+}
+
+.asset-div-table {
+    border-collapse: collapse;
+    font-size: 0.92rem;
+    min-width: 100%;
+}
+
+.asset-div-table th,
+.asset-div-table td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--neutral-stroke-rest, #e6e6e6);
+    white-space: nowrap;
+    text-align: right;
+}
+
+.asset-div-table thead th {
+    font-weight: 600;
+    border-bottom: 2px solid var(--neutral-stroke-rest, #d0d0d0);
+}
+
+.asset-div-table th.adt-asset,
+.asset-div-table td.adt-asset {
+    text-align: left;
+}
+
+.adt-asset-name {
+    font-weight: 600;
+    display: block;
+}
+
+.adt-asset-type {
+    color: var(--neutral-foreground-hint, #888);
+    font-size: 0.82rem;
+}
+
+.adt-pct,
+.adt-money,
+.adt-shares,
+.adt-select {
+    width: 64px;
+    text-align: right;
+    padding: 4px 6px;
+    border: 1px solid var(--neutral-stroke-rest, #d0d0d0);
+    border-radius: 4px;
+    background: var(--neutral-fill-input-rest, #fff);
+    color: var(--neutral-foreground-rest, #222);
+    font-variant-numeric: tabular-nums;
+}
+
+.adt-shares {
+    width: 88px;
+}
+
+.adt-money {
+    width: 96px;
+}
+
+.adt-select {
+    width: 96px;
+    text-align: left;
+}
+
+.adt-calc-note {
+    display: block;
+    margin-top: 3px;
+    color: var(--neutral-foreground-hint, #888);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.adt-over {
+    color: var(--error, #d13438);
+    font-weight: 700;
+}
+
+.asset-div-table td.adt-rem {
+    font-variant-numeric: tabular-nums;
+}
+
+.asset-div-table th.adt-excl,
+.asset-div-table td.adt-excl {
+    text-align: center;
+}
+
+.asset-div-table tr.adt-row-excluded td {
+    background: var(--neutral-fill-stealth-hover, #f3f3f3);
+}
+
+.adt-owner {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    font-size: 0.85rem;
+    color: var(--neutral-foreground-hint, #888);
+}
+
+/* ---- per-person breakdown grid -------------------------------------------- */
+.asset-person-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 24px;
+    margin-top: 12px;
+    width: 100%;
+}
+
+.asset-person-card {
+    min-width: 0;
+    border: 1px solid var(--neutral-stroke-rest, #e0e0e0);
+    border-radius: 6px;
+    padding: 12px 16px;
+}
+
+.asset-person-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.asset-person-name {
+    font-weight: 600;
+}
+
+.asset-person-total {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+    color: var(--neutral-foreground-hint, #888);
+}
+
+.asset-pie-sm {
+    width: 150px;
+    height: 150px;
+}
+
+.asset-pie-block {
+    margin-top: 12px;
+}
+
+.asset-pie-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--neutral-stroke-rest, #e0e0e0);
+    padding-bottom: 4px;
+}
+
+.asset-pie-title {
+    font-weight: 600;
+    color: var(--neutral-foreground-rest, #222);
+}
+
+.asset-pie-total {
+    font-size: 1.15rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* ---- report cards --------------------------------------------------------- */
+.asset-pie-wrap {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+
+.asset-pie {
+    width: 200px;
+    height: 200px;
+    flex: 0 0 auto;
+}
+
+.asset-pie path {
+    stroke: var(--neutral-layer-1, #fff);
+    stroke-width: 0.01;
+}
+
+.asset-legend {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 6px 10px;
+    font-size: 0.92rem;
+}
+
+.asset-legend-item {
+    display: contents;
+}
+
+.asset-legend-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.asset-legend-amt {
+    font-variant-numeric: tabular-nums;
+    justify-self: end;
+    text-align: right;
+}
+
+.asset-legend-val {
+    font-variant-numeric: tabular-nums;
+    color: var(--neutral-foreground-hint, #888);
+    justify-self: end;
+    text-align: right;
+}
+
+.asset-swatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    margin-right: 6px;
+    vertical-align: middle;
+}
+
+.asset-totals-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+    margin-top: 8px;
+}
+
+.asset-totals-table th,
+.asset-totals-table td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--neutral-stroke-rest, #e6e6e6);
+    white-space: nowrap;
+}
+
+.asset-totals-table th.adt-num,
+.asset-totals-table td.adt-num,
+.asset-detail-table th.adt-num,
+.asset-detail-table td.adt-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.asset-totals-grand td {
+    font-weight: 700;
+    border-top: 2px solid var(--neutral-stroke-rest, #d0d0d0);
+}
+
+.asset-totals-delta td {
+    font-weight: 600;
+    font-style: italic;
+    color: var(--neutral-foreground-hint, #666);
+    border-top: 1px dashed var(--neutral-stroke-rest, #d0d0d0);
+}
+
+.asset-report-group {
+    margin-top: 12px;
+    overflow-x: auto;
+}
+
+.asset-report-group-title {
+    font-weight: 600;
+    color: var(--neutral-foreground-rest, #222);
+    margin-bottom: 4px;
+}
+
+.asset-detail-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+}
+
+.asset-detail-table th,
+.asset-detail-table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--neutral-stroke-rest, #e6e6e6);
+}
+
+.asset-detail-table th.adt-num,
+.asset-detail-table td.adt-num {
+    white-space: nowrap;
+}

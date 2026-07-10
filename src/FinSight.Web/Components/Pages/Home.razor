@@ -1,0 +1,1027 @@
+@page "/"
+@attribute [Authorize]
+@using FinSight.Web.Services
+@inject IAccountRepository Accounts
+@inject ICategoryRepository CategoryRepo
+@inject ITransactionRepository TransactionRepo
+@inject IUserRepository UserRepo
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>Dashboard · FinSight</PageTitle>
+
+<h1>Dashboard</h1>
+
+@if (_userId == 0)
+{
+    <Splash Message="Loading dashboard..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="16">
+    <FluentCard>
+        <div class="dash-card-header">
+            <div class="dash-filters-title">
+                <FluentLabel Typo="Typography.H5">Filters</FluentLabel>
+                @if (!_filtersExpanded && _appliedFilters.Count > 0)
+                {
+                    <FluentBadge Appearance="Appearance.Accent" Circular="true">@_appliedFilters.Count</FluentBadge>
+                    @foreach (var f in _appliedFilters)
+                    {
+                        <FluentBadge Appearance="Appearance.Neutral">@f</FluentBadge>
+                    }
+                }
+                else if (!_filtersExpanded)
+                {
+                    <span class="dash-empty" style="padding:0;">No filters applied</span>
+                }
+            </div>
+            <FluentButton Appearance="Appearance.Stealth"
+                          Title="@(_filtersExpanded ? "Collapse filters" : "Expand filters")"
+                          OnClick="ToggleFilters"
+                          IconStart="@(_filtersExpanded
+                              ? (Icon)new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronUp()
+                              : new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronDown())" />
+        </div>
+        @if (_filtersExpanded)
+        {
+        <div class="dash-filters">
+            <FluentSelect TOption="string" Label="Date filter" @bind-Value="_dateMode"
+                          @bind-Value:after="StateHasChanged" Width="150px">
+                <FluentOption Value="all">All dates</FluentOption>
+                <FluentOption Value="year">Year</FluentOption>
+                <FluentOption Value="quarter">Quarter</FluentOption>
+                <FluentOption Value="range">Date range</FluentOption>
+            </FluentSelect>
+
+            @if (_dateMode is "year" or "quarter")
+            {
+                <FluentSelect TOption="string" Label="Year" @bind-Value="_yearKey" Width="110px">
+                    @foreach (var y in _years)
+                    {
+                        <FluentOption Value="@y.ToString()">@y</FluentOption>
+                    }
+                </FluentSelect>
+            }
+            @if (_dateMode == "quarter")
+            {
+                <FluentSelect TOption="string" Label="Quarter" @bind-Value="_quarterKey" Width="110px">
+                    <FluentOption Value="1">Q1</FluentOption>
+                    <FluentOption Value="2">Q2</FluentOption>
+                    <FluentOption Value="3">Q3</FluentOption>
+                    <FluentOption Value="4">Q4</FluentOption>
+                </FluentSelect>
+            }
+            @if (_dateMode == "range")
+            {
+                <FluentDatePicker @bind-Value="_fromDate" @bind-Value:after="StateHasChanged"
+                                  Label="From date" DisabledDateFunc="FromDateDisabled" DisabledSelectable="true" />
+                <FluentDatePicker @bind-Value="_toDate" @bind-Value:after="StateHasChanged"
+                                  Label="To date" DisabledDateFunc="ToDateDisabled" DisabledSelectable="true" />
+            }
+
+            <FluentSelect TOption="string" Label="Owner (for whom)" @bind-Value="_ownerKey" Width="200px" Height="320px">
+                <FluentOption Value="">(All owners)</FluentOption>
+                <FluentOption Value="none">None</FluentOption>
+                <FluentOption Value="all">All</FluentOption>
+                <FluentOption Value="both">Both</FluentOption>
+                <FluentOption Value="5050">50/50</FluentOption>
+                @foreach (var u in _users)
+                {
+                    <FluentOption Value="@u.UserId.ToString()">@u.FullName</FluentOption>
+                }
+            </FluentSelect>
+
+            <FluentSelect TOption="string" Label="Frequency" @bind-Value="_freqKey" Width="160px">
+                <FluentOption Value="">(All)</FluentOption>
+                @foreach (var pk in TransactionLabels.Frequencies)
+                {
+                    <FluentOption Value="@(((byte)pk).ToString())">@TransactionLabels.FrequencyLabel(pk)</FluentOption>
+                }
+            </FluentSelect>
+
+            <div class="dash-filter-actions">
+                <FluentButton Appearance="Appearance.Accent" OnClick="ApplyFiltersAsync">Apply</FluentButton>
+                <FluentButton Appearance="Appearance.Neutral" OnClick="ResetFiltersAsync">Reset</FluentButton>
+            </div>
+        </div>
+        }
+    </FluentCard>
+
+    @{
+        RenderFragment<(string key, string name)> ownerCard = owner =>
+        @<div class="dash-card-col @(OwnerChecked(owner.key) ? "" : "dash-card-off")">
+            <FluentCard Style="width:100%;">
+                @{
+                    var ownerOn = OwnerChecked(owner.key);
+                    var ownerRows = OwnerVisibleCategories(owner.key);
+                    var ownerColors = CategoryColorMap(ownerRows.Select(x => (x.c, x.credit)));
+                    var (oudebit, oucredit) = OwnerCategoryTotals(owner.key, null);
+                    var showOwnerUncat = _hasUncategorized && (oudebit != 0 || oucredit != 0);
+                }
+                <div class="dash-card-header">
+                    <div class="dash-owner-title">
+                        <FluentCheckbox Value="@ownerOn"
+                                        ValueChanged="@((bool v) => ToggleOwner(owner.key, v))"
+                                        Title="Include this owner in the Accounts &amp; Categories totals" />
+                        <FluentLabel Typo="Typography.H5">@owner.name</FluentLabel>
+                    </div>
+                    @if (IsIndividualOwner(owner.key))
+                    {
+                        <FluentCheckbox Value="@IncludeShared(owner.key)"
+                                        ValueChanged="@((bool v) => ToggleIncludeShared(owner.key, v))"
+                                        Label="Include Both / 50/50"
+                                        Title="Add full Both amounts and half of each 50/50 amount to this person" />
+                    }
+                </div>
+                <div class="dash-chart-row">
+                    <div class="dash-chart-col">
+                        <div class="dash-pie">
+                            <span class="dash-pie-cap">Debit</span>
+                            <CreditPie Slices="OwnerPie(owner.key, false)" AriaLabel="@($"{owner.name} debit breakdown")" />
+                        </div>
+                        <div class="dash-pie">
+                            <span class="dash-pie-cap">Credit</span>
+                            <CreditPie Slices="OwnerPie(owner.key, true)" AriaLabel="@($"{owner.name} credit breakdown")" />
+                        </div>
+                    </div>
+                    <div class="dash-table-col">
+                        <div class="dash-table-wrap">
+                            @if (_loading)
+                            {
+                                <div class="dash-overlay"><GridWait /></div>
+                            }
+                            @if (ownerRows.Count == 0 && !showOwnerUncat)
+                            {
+                                <div class="dash-empty">No activity for this selection.</div>
+                            }
+                            else
+                            {
+                                <table class="dash-table">
+                                    <thead>
+                                        <tr>
+                                            <th class="chk"></th>
+                                            <th>Category</th>
+                                            <th class="num">Debit</th>
+                                            <th class="num">Credit</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var (c, debit, credit) in ownerRows)
+                                        {
+                                            var on = CatChecked(c.CategoryId);
+                                            <tr class="@(on ? "" : "dash-row-off")">
+                                                <td class="chk">
+                                                    <FluentCheckbox Value="@on"
+                                                                    ValueChanged="@((bool v) => ToggleCategory(c.CategoryId, v))" />
+                                                </td>
+                                                <td>
+                                                    <span class="dash-cat-dot" style="background:@(ownerColors.TryGetValue(c.CategoryId, out var ocol) ? ocol : "transparent")"></span>
+                                                    @c.Name
+                                                </td>
+                                                <td class="num dash-debit">@FormatMoney(debit)</td>
+                                                <td class="num dash-credit">@FormatMoney(credit)</td>
+                                            </tr>
+                                        }
+                                        @if (showOwnerUncat)
+                                        {
+                                            var uon = _uncategorizedChecked;
+                                            <tr class="@(uon ? "" : "dash-row-off")">
+                                                <td class="chk">
+                                                    <FluentCheckbox Value="@uon"
+                                                                    ValueChanged="@((bool v) => ToggleCategory(null, v))" />
+                                                </td>
+                                                <td>
+                                                    <span class="dash-cat-dot" style="background:@(uon ? UncategorizedColor : "transparent")"></span>
+                                                    <em>Uncategorized</em>
+                                                </td>
+                                                <td class="num dash-debit">@FormatMoney(oudebit)</td>
+                                                <td class="num dash-credit">@FormatMoney(oucredit)</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            }
+                        </div>
+                        @{
+                            var ownerTotal = OwnerFooter(owner.key);
+                        }
+                        <div class="dash-card-footer">
+                            <span class="dash-foot-label">Total (selected)</span>
+                            <span class="num dash-debit">@FormatMoney(ownerTotal.debit)</span>
+                            <span class="num dash-credit">@FormatMoney(ownerTotal.credit)</span>
+                        </div>
+                    </div>
+                </div>
+            </FluentCard>
+        </div>;
+    }
+
+    <FluentTabs Width="100%">
+    <FluentTab Id="dash-tab-main" Label="Accounts &amp; Categories">
+    <div class="dash-cards">
+        <div class="dash-card-col">
+            <FluentCard Style="width:100%;">
+                <div class="dash-card-header">
+                    <FluentLabel Typo="Typography.H5">Accounts</FluentLabel>
+                    <div class="dash-card-actions">
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="() => SetAllAccounts(true)">All</FluentButton>
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="() => SetAllAccounts(false)">None</FluentButton>
+                    </div>
+                </div>
+                @{
+                    var accountRows = VisibleAccounts();
+                    var acctColors = AccountColorMap();
+                }
+                <div class="dash-chart-row">
+                    <div class="dash-chart-col">
+                        <div class="dash-pie">
+                            <span class="dash-pie-cap">Debit</span>
+                            <CreditPie Slices="AccountPie(false)" AriaLabel="Accounts debit breakdown" />
+                        </div>
+                        <div class="dash-pie">
+                            <span class="dash-pie-cap">Credit</span>
+                            <CreditPie Slices="AccountPie(true)" AriaLabel="Accounts credit breakdown" />
+                        </div>
+                    </div>
+                    <div class="dash-table-col">
+                <div class="dash-table-wrap">
+                    @if (_loading)
+                    {
+                        <div class="dash-overlay"><GridWait /></div>
+                    }
+                    @if (accountRows.Count == 0)
+                    {
+                        <div class="dash-empty">@(_accounts.Count == 0 ? "No accounts yet." : "No activity for this selection.")</div>
+                    }
+                    else
+                    {
+                        <table class="dash-table">
+                            <thead>
+                                <tr>
+                                    <th class="chk"></th>
+                                    <th class="sortable" @onclick="@(() => SortAccounts("name"))">Account@(SortArrow(_acctSort, _acctDesc, "name"))</th>
+                                    <th class="num sortable" @onclick="@(() => SortAccounts("debit"))">Debit@(SortArrow(_acctSort, _acctDesc, "debit"))</th>
+                                    <th class="num sortable" @onclick="@(() => SortAccounts("credit"))">Credit@(SortArrow(_acctSort, _acctDesc, "credit"))</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var (a, debit, credit) in accountRows)
+                                {
+                                    var on = AcctChecked(a.AccountId);
+                                    <tr class="@(on ? "" : "dash-row-off")">
+                                        <td class="chk">
+                                            <FluentCheckbox Value="@on"
+                                                            ValueChanged="@((bool v) => ToggleAccount(a.AccountId, v))" />
+                                        </td>
+                                        <td>
+                                            <span class="dash-cat-dot" style="background:@(acctColors.TryGetValue(a.AccountId, out var acol) ? acol : "transparent")"></span>
+                                            @a.Name <span style="color:var(--neutral-foreground-hint)">(@a.AccountType)</span>
+                                        </td>
+                                        <td class="num dash-debit">@FormatMoney(debit)</td>
+                                        <td class="num dash-credit">@FormatMoney(credit)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+                @{
+                    var acctTotal = AccountFooter();
+                }
+                <div class="dash-card-footer">
+                    <span class="dash-foot-label">Total (selected)</span>
+                    <span class="num dash-debit">@FormatMoney(acctTotal.debit)</span>
+                    <span class="num dash-credit">@FormatMoney(acctTotal.credit)</span>
+                </div>
+                    </div>
+                </div>
+            </FluentCard>
+        </div>
+
+        <div class="dash-card-col">
+            <FluentCard Style="width:100%;">
+                <div class="dash-card-header">
+                    <FluentLabel Typo="Typography.H5">Categories</FluentLabel>
+                    <div class="dash-card-actions">
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="() => SetAllCategories(true)">All</FluentButton>
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="() => SetAllCategories(false)">None</FluentButton>
+                    </div>
+                </div>
+                @{
+                    var categoryRows = VisibleCategories();
+                    var catColors = CategoryColorMap(categoryRows.Select(x => (x.c, x.credit)));
+                    var (udebit, ucredit) = CategoryTotals(null);
+                    var showUncategorized = _hasUncategorized && (udebit != 0 || ucredit != 0);
+                }
+                <div class="dash-chart-row">
+                    <div class="dash-chart-col">
+                        <div class="dash-pie">
+                            <span class="dash-pie-cap">Debit</span>
+                            <CreditPie Slices="CategoryPie(false)" AriaLabel="Categories debit breakdown" />
+                        </div>
+                        <div class="dash-pie">
+                            <span class="dash-pie-cap">Credit</span>
+                            <CreditPie Slices="CategoryPie(true)" AriaLabel="Categories credit breakdown" />
+                        </div>
+                    </div>
+                    <div class="dash-table-col">
+                <div class="dash-table-wrap">
+                    @if (_loading)
+                    {
+                        <div class="dash-overlay"><GridWait /></div>
+                    }
+                    @if (categoryRows.Count == 0 && !showUncategorized)
+                    {
+                        <div class="dash-empty">@(_categories.Count == 0 && !_hasUncategorized ? "No categories yet." : "No activity for this selection.")</div>
+                    }
+                    else
+                    {
+                        <table class="dash-table">
+                            <thead>
+                                <tr>
+                                    <th class="chk"></th>
+                                    <th class="sortable" @onclick="@(() => SortCategories("name"))">Category@(SortArrow(_catSort, _catDesc, "name"))</th>
+                                    <th class="num sortable" @onclick="@(() => SortCategories("debit"))">Debit@(SortArrow(_catSort, _catDesc, "debit"))</th>
+                                    <th class="num sortable" @onclick="@(() => SortCategories("credit"))">Credit@(SortArrow(_catSort, _catDesc, "credit"))</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var (c, debit, credit) in categoryRows)
+                                {
+                                    var on = CatChecked(c.CategoryId);
+                                    <tr class="@(on ? "" : "dash-row-off")">
+                                        <td class="chk">
+                                            <FluentCheckbox Value="@on"
+                                                            ValueChanged="@((bool v) => ToggleCategory(c.CategoryId, v))" />
+                                        </td>
+                                        <td>
+                                            <span class="dash-cat-dot" style="background:@(catColors.TryGetValue(c.CategoryId, out var ccol) ? ccol : "transparent")"></span>
+                                            @c.Name
+                                        </td>
+                                        <td class="num dash-debit">@FormatMoney(debit)</td>
+                                        <td class="num dash-credit">@FormatMoney(credit)</td>
+                                    </tr>
+                                }
+                                @if (showUncategorized)
+                                {
+                                    var uon = _uncategorizedChecked;
+                                    <tr class="@(uon ? "" : "dash-row-off")">
+                                        <td class="chk">
+                                            <FluentCheckbox Value="@uon"
+                                                            ValueChanged="@((bool v) => ToggleCategory(null, v))" />
+                                        </td>
+                                        <td>
+                                            <span class="dash-cat-dot" style="background:@(uon ? UncategorizedColor : "transparent")"></span>
+                                            <em>Uncategorized</em>
+                                        </td>
+                                        <td class="num dash-debit">@FormatMoney(udebit)</td>
+                                        <td class="num dash-credit">@FormatMoney(ucredit)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+                @{
+                    var catTotal = CategoryFooter();
+                }
+                <div class="dash-card-footer">
+                    <span class="dash-foot-label">Total (selected)</span>
+                    <span class="num dash-debit">@FormatMoney(catTotal.debit)</span>
+                    <span class="num dash-credit">@FormatMoney(catTotal.credit)</span>
+                </div>
+                    </div>
+                </div>
+            </FluentCard>
+        </div>
+    </div>
+    </FluentTab>
+
+    <FluentTab Id="dash-tab-individuals" Label="Individuals">
+    <div class="dash-cards">
+        @foreach (var owner in _ownerCards.Where(o => IsIndividualOwner(o.key)))
+        {
+            @ownerCard(owner)
+        }
+        @if (!_ownerCards.Any(o => IsIndividualOwner(o.key)))
+        {
+            <div class="dash-empty">No individual owners for this selection.</div>
+        }
+    </div>
+    </FluentTab>
+
+    <FluentTab Id="dash-tab-shared" Label="Both &amp; 50/50">
+    <div class="dash-cards">
+        @foreach (var owner in _ownerCards.Where(o => !IsIndividualOwner(o.key)))
+        {
+            @ownerCard(owner)
+        }
+        @if (!_ownerCards.Any(o => !IsIndividualOwner(o.key)))
+        {
+            <div class="dash-empty">No Both / 50/50 owners for this selection.</div>
+        }
+    </div>
+    </FluentTab>
+    </FluentTabs>
+    </FluentStack>
+}
+
+@code {
+    private int _userId;
+    private List<Account> _accounts = new();
+    private List<Category> _categories = new();
+    private List<AppUser> _users = new();
+    private IReadOnlyList<DashboardCell> _cells = Array.Empty<DashboardCell>();
+    private bool _loading;
+    private bool _hasUncategorized;
+    private bool _filtersExpanded;
+    private readonly List<string> _appliedFilters = new();
+
+    // Cross-filter selection state (a row checked = included in the OTHER list's totals).
+    private readonly Dictionary<int, bool> _accountChecked = new();
+    private readonly Dictionary<int, bool> _categoryChecked = new();
+    private bool _uncategorizedChecked = true;
+
+    // One card per owner (individual users + Both + 50/50). Checked = include this owner
+    // in the Accounts / Categories totals.
+    private readonly Dictionary<string, bool> _ownerChecked = new();
+    // For individual owner cards only: whether to fold the shared "Both" (full amount) and
+    // "50/50" (half amount) transactions into that person's displayed amounts. Default on.
+    private readonly Dictionary<string, bool> _ownerIncludeShared = new();
+    private List<(string key, string name)> _ownerCards = new();
+
+    // Filter draft values (applied only when the user clicks Apply).
+    private string _dateMode = "all";
+    private string _yearKey = DateTime.Today.Year.ToString();
+    private string _quarterKey = (((DateTime.Today.Month - 1) / 3) + 1).ToString();
+    private DateTime? _fromDate;
+    private DateTime? _toDate;
+    private string _ownerKey = "";
+    private string _freqKey = "";
+    private List<int> _years = new();
+
+    // Per-table sort state (column key: "name" | "debit" | "credit").
+    private string _acctSort = "name";
+    private bool _acctDesc;
+    private string _catSort = "name";
+    private bool _catDesc;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (!int.TryParse(idClaim, out var id))
+        {
+            return;
+        }
+        _userId = id;
+
+        _accounts = (await Accounts.GetByOwnerAsync(_userId)).ToList();
+        _categories = (await CategoryRepo.GetByOwnerAsync(_userId)).ToList();
+        _users = (await UserRepo.GetAllAsync()).ToList();
+
+        foreach (var a in _accounts) _accountChecked[a.AccountId] = true;
+        foreach (var c in _categories) _categoryChecked[c.CategoryId] = true;
+
+        // Build the selectable year list from the range of posted dates that exist.
+        var stats = await TransactionRepo.GetFilterStatsAsync(null, _userId, CancellationToken.None);
+        var minYear = stats.MinDate?.Year ?? DateTime.Today.Year;
+        var maxYear = stats.MaxDate?.Year ?? DateTime.Today.Year;
+        _years = Enumerable.Range(minYear, maxYear - minYear + 1).Reverse().ToList();
+        _yearKey = maxYear.ToString();
+
+        await LoadMatrixAsync();
+    }
+
+    private async Task ApplyFiltersAsync() => await LoadMatrixAsync();
+
+    private async Task ResetFiltersAsync()
+    {
+        _dateMode = "all";
+        _ownerKey = "";
+        _freqKey = "";
+        _fromDate = _toDate = null;
+        SetAllAccounts(true);
+        SetAllCategories(true);
+        await LoadMatrixAsync();
+    }
+
+    private async Task LoadMatrixAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        var (from, to) = ResolveDateRange();
+        var (forKind, forUserId) = ResolveOwner();
+        var freq = ResolveFrequency();
+
+        _cells = await TransactionRepo.GetDashboardMatrixAsync(
+            _userId, from, to, forKind, forUserId, freq, CancellationToken.None);
+        _hasUncategorized = _cells.Any(c => c.CategoryId is null);
+        BuildOwnerCards();
+        BuildAppliedFilterSummary(from, to, forKind, forUserId, freq);
+
+        _loading = false;
+        StateHasChanged();
+    }
+
+    private void ToggleFilters()
+    {
+        _filtersExpanded = !_filtersExpanded;
+        StateHasChanged();
+    }
+
+    // Snapshots the filters that are actually in effect, for the collapsed-card indicator.
+    private void BuildAppliedFilterSummary(
+        DateTime? from, DateTime? to, TransactionForKind? forKind, int? forUserId, PurchaseKind? freq)
+    {
+        _appliedFilters.Clear();
+
+        switch (_dateMode)
+        {
+            case "year":
+                _appliedFilters.Add($"Year {_yearKey}");
+                break;
+            case "quarter":
+                _appliedFilters.Add($"Q{_quarterKey} {_yearKey}");
+                break;
+            case "range" when from.HasValue || to.HasValue:
+                var lo = from?.ToString("yyyy-MM-dd") ?? "…";
+                var hi = to?.ToString("yyyy-MM-dd") ?? "…";
+                _appliedFilters.Add($"{lo} – {hi}");
+                break;
+        }
+
+        if (forKind is not null)
+        {
+            var ownerLabel = forKind == TransactionForKind.User
+                ? _users.FirstOrDefault(u => u.UserId == forUserId)?.FullName ?? "User"
+                : TransactionLabels.ForKindLabel(forKind.Value);
+            _appliedFilters.Add($"Owner: {ownerLabel}");
+        }
+
+        if (freq is not null)
+        {
+            _appliedFilters.Add($"Frequency: {TransactionLabels.FrequencyLabel(freq.Value)}");
+        }
+    }
+
+    private (DateTime? from, DateTime? to) ResolveDateRange()
+    {
+        var year = int.TryParse(_yearKey, out var y) ? y : DateTime.Today.Year;
+        var quarter = int.TryParse(_quarterKey, out var q) ? q : 1;
+        return _dateMode switch
+        {
+            "year" => (new DateTime(year, 1, 1), new DateTime(year, 12, 31)),
+            "quarter" => QuarterRange(year, quarter),
+            "range" => (_fromDate, _toDate),
+            _ => (null, null)
+        };
+    }
+
+    private static (DateTime?, DateTime?) QuarterRange(int year, int quarter)
+    {
+        var start = new DateTime(year, (quarter - 1) * 3 + 1, 1);
+        return (start, start.AddMonths(3).AddDays(-1));
+    }
+
+    private (TransactionForKind?, int?) ResolveOwner() => _ownerKey switch
+    {
+        "" => (null, null),
+        "none" => (TransactionForKind.None, null),
+        "all" => (TransactionForKind.All, null),
+        "both" => (TransactionForKind.Both, null),
+        "5050" => (TransactionForKind.Split5050, null),
+        _ => int.TryParse(_ownerKey, out var uid)
+            ? (TransactionForKind.User, uid)
+            : (null, (int?)null)
+    };
+
+    private PurchaseKind? ResolveFrequency() =>
+        byte.TryParse(_freqKey, out var b) ? (PurchaseKind)b : null;
+
+    // ---- cross-filter helpers ----------------------------------------------------------------
+
+    private bool AcctChecked(int accountId) =>
+        !_accountChecked.TryGetValue(accountId, out var v) || v;
+
+    private bool CatChecked(int? categoryId) =>
+        categoryId is null
+            ? _uncategorizedChecked
+            : !_categoryChecked.TryGetValue(categoryId.Value, out var v) || v;
+
+    // The owner key identifies which owner card a cell belongs to. Only individual users,
+    // Both and 50/50 get cards; None/All cells return a key with no card and are therefore
+    // always included (OwnerChecked returns true for them).
+    private static string OwnerKeyOf(DashboardCell cell) => cell.ForKind switch
+    {
+        TransactionForKind.User => $"u:{cell.ForUserId}",
+        TransactionForKind.Both => "both",
+        TransactionForKind.Split5050 => "5050",
+        TransactionForKind.None => "none",
+        TransactionForKind.All => "all",
+        _ => "?"
+    };
+
+    private bool OwnerChecked(string ownerKey) =>
+        !_ownerChecked.TryGetValue(ownerKey, out var v) || v;
+
+    private bool OwnerCellIncluded(DashboardCell cell) => OwnerChecked(OwnerKeyOf(cell));
+
+    private static bool IsIndividualOwner(string ownerKey) =>
+        ownerKey.StartsWith("u:", StringComparison.Ordinal);
+
+    private bool IncludeShared(string ownerKey) =>
+        !_ownerIncludeShared.TryGetValue(ownerKey, out var v) || v;
+
+    private void ToggleIncludeShared(string ownerKey, bool value)
+    {
+        _ownerIncludeShared[ownerKey] = value;
+        StateHasChanged();
+    }
+
+    // The weight a cell contributes to a given owner card. A cell always contributes fully to its
+    // own owner. For individual cards (when "Include Both / 50/50" is on) shared transactions are
+    // folded in: "Both" counts fully (1.0) and "50/50" counts at half (0.5).
+    private decimal OwnerCellWeight(string ownerKey, DashboardCell cell)
+    {
+        if (OwnerKeyOf(cell) == ownerKey) return 1m;
+        if (IsIndividualOwner(ownerKey) && IncludeShared(ownerKey))
+        {
+            if (cell.ForKind == TransactionForKind.Both) return 1m;
+            if (cell.ForKind == TransactionForKind.Split5050) return 0.5m;
+        }
+        return 0m;
+    }
+
+    // Builds the per-owner card list from the loaded matrix, preserving existing checkbox state.
+    private void BuildOwnerCards()
+    {
+        var cards = new List<(string key, string name, int order)>();
+        var seen = new HashSet<string>();
+        foreach (var cell in _cells)
+        {
+            var wanted = cell.ForKind is TransactionForKind.User
+                or TransactionForKind.Both or TransactionForKind.Split5050;
+            if (!wanted) continue;
+
+            var key = OwnerKeyOf(cell);
+            if (!seen.Add(key)) continue;
+
+            var (name, order) = cell.ForKind switch
+            {
+                TransactionForKind.User =>
+                    (_users.FirstOrDefault(u => u.UserId == cell.ForUserId)?.FullName ?? $"User {cell.ForUserId}", 0),
+                TransactionForKind.Both => ("Both", 1),
+                _ => ("50/50", 2)
+            };
+            cards.Add((key, name, order));
+            if (!_ownerChecked.ContainsKey(key)) _ownerChecked[key] = true;
+        }
+
+        _ownerCards = cards
+            .OrderBy(c => c.order)
+            .ThenBy(c => c.name, StringComparer.OrdinalIgnoreCase)
+            .Select(c => (c.key, c.name))
+            .ToList();
+    }
+
+    // Account/category rows whose (cross-filtered) debit AND credit are both zero are hidden.
+    private List<(Account a, decimal debit, decimal credit)> VisibleAccounts()
+    {
+        var rows = new List<(Account a, decimal debit, decimal credit)>();
+        foreach (var a in _accounts)
+        {
+            var (d, c) = AccountTotals(a.AccountId);
+            if (d != 0 || c != 0) rows.Add((a, d, c));
+        }
+
+        IEnumerable<(Account a, decimal debit, decimal credit)> ordered = _acctSort switch
+        {
+            "debit" => _acctDesc ? rows.OrderByDescending(x => x.debit) : rows.OrderBy(x => x.debit),
+            "credit" => _acctDesc ? rows.OrderByDescending(x => x.credit) : rows.OrderBy(x => x.credit),
+            _ => _acctDesc
+                ? rows.OrderByDescending(x => x.a.Name, StringComparer.OrdinalIgnoreCase)
+                : rows.OrderBy(x => x.a.Name, StringComparer.OrdinalIgnoreCase)
+        };
+        return ordered.ToList();
+    }
+
+    private List<(Category c, decimal debit, decimal credit)> VisibleCategories()
+    {
+        var rows = new List<(Category c, decimal debit, decimal credit)>();
+        foreach (var cat in _categories)
+        {
+            var (d, c) = CategoryTotals(cat.CategoryId);
+            if (d != 0 || c != 0) rows.Add((cat, d, c));
+        }
+
+        IEnumerable<(Category c, decimal debit, decimal credit)> ordered = _catSort switch
+        {
+            "debit" => _catDesc ? rows.OrderByDescending(x => x.debit) : rows.OrderBy(x => x.debit),
+            "credit" => _catDesc ? rows.OrderByDescending(x => x.credit) : rows.OrderBy(x => x.credit),
+            _ => _catDesc
+                ? rows.OrderByDescending(x => x.c.Name, StringComparer.OrdinalIgnoreCase)
+                : rows.OrderBy(x => x.c.Name, StringComparer.OrdinalIgnoreCase)
+        };
+        return ordered.ToList();
+    }
+
+    private void SortAccounts(string column)
+    {
+        if (_acctSort == column) _acctDesc = !_acctDesc;
+        else { _acctSort = column; _acctDesc = false; }
+        StateHasChanged();
+    }
+
+    private void SortCategories(string column)
+    {
+        if (_catSort == column) _catDesc = !_catDesc;
+        else { _catSort = column; _catDesc = false; }
+        StateHasChanged();
+    }
+
+    private static string SortArrow(string activeColumn, bool descending, string column) =>
+        activeColumn == column ? (descending ? " \u25BC" : " \u25B2") : "";
+
+    // An account's totals only count cells whose category AND owner are currently checked.
+    private (decimal debit, decimal credit) AccountTotals(int accountId)
+    {
+        decimal d = 0, c = 0;
+        foreach (var cell in _cells)
+        {
+            if (cell.AccountId == accountId && CatChecked(cell.CategoryId) && OwnerCellIncluded(cell))
+            {
+                d += cell.Debit;
+                c += cell.Credit;
+            }
+        }
+        return (d, c);
+    }
+
+    // A category's totals only count cells whose account AND owner are currently checked.
+    private (decimal debit, decimal credit) CategoryTotals(int? categoryId)
+    {
+        decimal d = 0, c = 0;
+        foreach (var cell in _cells)
+        {
+            if (cell.CategoryId == categoryId && AcctChecked(cell.AccountId) && OwnerCellIncluded(cell))
+            {
+                d += cell.Debit;
+                c += cell.Credit;
+            }
+        }
+        return (d, c);
+    }
+
+    // An owner card's per-category row counts only cells for that owner whose account is checked.
+    // Shared (Both / 50/50) cells are folded into individual cards via OwnerCellWeight.
+    private (decimal debit, decimal credit) OwnerCategoryTotals(string ownerKey, int? categoryId)
+    {
+        decimal d = 0, c = 0;
+        foreach (var cell in _cells)
+        {
+            if (cell.CategoryId != categoryId || !AcctChecked(cell.AccountId)) continue;
+            var w = OwnerCellWeight(ownerKey, cell);
+            if (w == 0) continue;
+            d += cell.Debit * w;
+            c += cell.Credit * w;
+        }
+        return (d, c);
+    }
+
+    // Category rows shown inside one owner card; zero rows hidden, sorted by name.
+    private List<(Category c, decimal debit, decimal credit)> OwnerVisibleCategories(string ownerKey)
+    {
+        var rows = new List<(Category c, decimal debit, decimal credit)>();
+        foreach (var cat in _categories)
+        {
+            var (d, c) = OwnerCategoryTotals(ownerKey, cat.CategoryId);
+            if (d != 0 || c != 0) rows.Add((cat, d, c));
+        }
+        return rows
+            .OrderBy(x => x.c.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    // An owner card footer sums only the checked categories for that owner (checked accounts only).
+    // Shared (Both / 50/50) cells are folded into individual cards via OwnerCellWeight.
+    private (decimal debit, decimal credit) OwnerFooter(string ownerKey)
+    {
+        decimal d = 0, c = 0;
+        foreach (var cell in _cells)
+        {
+            if (!AcctChecked(cell.AccountId) || !CatChecked(cell.CategoryId)) continue;
+            var w = OwnerCellWeight(ownerKey, cell);
+            if (w == 0) continue;
+            d += cell.Debit * w;
+            c += cell.Credit * w;
+        }
+        return (d, c);
+    }
+
+    private void ToggleOwner(string ownerKey, bool value)
+    {
+        _ownerChecked[ownerKey] = value;
+        StateHasChanged();
+    }
+
+    private (decimal debit, decimal credit) AccountFooter()
+    {
+        decimal d = 0, c = 0;
+        foreach (var a in _accounts)
+        {
+            if (!AcctChecked(a.AccountId)) continue;
+            var (ad, ac) = AccountTotals(a.AccountId);
+            d += ad;
+            c += ac;
+        }
+        return (d, c);
+    }
+
+    private (decimal debit, decimal credit) CategoryFooter()
+    {
+        decimal d = 0, c = 0;
+        foreach (var cat in _categories)
+        {
+            if (!CatChecked(cat.CategoryId)) continue;
+            var (cd, cc) = CategoryTotals(cat.CategoryId);
+            d += cd;
+            c += cc;
+        }
+        if (_hasUncategorized && _uncategorizedChecked)
+        {
+            var (ud, uc) = CategoryTotals(null);
+            d += ud;
+            c += uc;
+        }
+        return (d, c);
+    }
+
+    private void ToggleAccount(int accountId, bool value)
+    {
+        _accountChecked[accountId] = value;
+        StateHasChanged();
+    }
+
+    private void ToggleCategory(int? categoryId, bool value)
+    {
+        if (categoryId is null)
+        {
+            _uncategorizedChecked = value;
+        }
+        else
+        {
+            _categoryChecked[categoryId.Value] = value;
+        }
+        StateHasChanged();
+    }
+
+    private void SetAllAccounts(bool value)
+    {
+        foreach (var a in _accounts) _accountChecked[a.AccountId] = value;
+        StateHasChanged();
+    }
+
+    private void SetAllCategories(bool value)
+    {
+        foreach (var c in _categories) _categoryChecked[c.CategoryId] = value;
+        _uncategorizedChecked = value;
+        StateHasChanged();
+    }
+
+    // ---- date-picker awareness (range mode) --------------------------------------------------
+
+    private bool FromDateDisabled(DateTime date) => _toDate.HasValue && date.Date > _toDate.Value.Date;
+    private bool ToDateDisabled(DateTime date) => _fromDate.HasValue && date.Date < _fromDate.Value.Date;
+
+    private static string FormatMoney(decimal value) => value.ToString("C2");
+
+    // ---- credit-share pie charts -------------------------------------------------------------
+
+    private static readonly string[] DashPalette =
+    {
+        "#3E4967", "#4D5A7F", "#6C7BA6", "#8EAD60", "#B08A5E", "#996C55",
+        "#5B8A72", "#A05195", "#D45087", "#F95D6A", "#FF7C43", "#FFA600"
+    };
+
+    private static string DashColor(int index) => DashPalette[index % DashPalette.Length];
+
+    private const string UncategorizedColor = "#9AA0A6";
+
+    // Color assigned to each checked account, in the same order used to build the pie,
+    // so a row's dot in the grid matches its wedge in the pie.
+    private Dictionary<int, string> AccountColorMap()
+    {
+        var map = new Dictionary<int, string>();
+        var i = 0;
+        foreach (var (a, _, _) in VisibleAccounts())
+        {
+            if (!AcctChecked(a.AccountId)) continue;
+            map[a.AccountId] = DashColor(i++);
+        }
+        return map;
+    }
+
+    // Color assigned to each checked category for a given row set (main card or one owner),
+    // mirroring BuildCategoryPie so grid dots match the pie wedges.
+    private Dictionary<int, string> CategoryColorMap(IEnumerable<(Category c, decimal credit)> rows)
+    {
+        var map = new Dictionary<int, string>();
+        var i = 0;
+        foreach (var (c, _) in rows)
+        {
+            if (!CatChecked(c.CategoryId)) continue;
+            map[c.CategoryId] = string.IsNullOrWhiteSpace(c.Color) ? DashColor(i) : c.Color!;
+            i++;
+        }
+        return map;
+    }
+
+    // A pie of the checked accounts, each wedge sized by its debit or credit total. Rebuilt every
+    // render, so toggling a checkbox re-sizes/removes wedges live.
+    private IReadOnlyList<CreditPieSlice> AccountPie(bool useCredit)
+    {
+        var colors = AccountColorMap();
+        var parts = new List<(string Label, string Color, decimal Value)>();
+        foreach (var (a, debit, credit) in VisibleAccounts())
+        {
+            if (!AcctChecked(a.AccountId)) continue;
+            parts.Add((a.Name, colors[a.AccountId], useCredit ? credit : debit));
+        }
+        return BuildCreditPie(parts);
+    }
+
+    private IReadOnlyList<CreditPieSlice> CategoryPie(bool useCredit)
+    {
+        var totals = CategoryTotals(null);
+        return BuildCategoryPie(
+            VisibleCategories().Select(x => (x.c, useCredit ? x.credit : x.debit)),
+            useCredit ? totals.credit : totals.debit);
+    }
+
+    private IReadOnlyList<CreditPieSlice> OwnerPie(string ownerKey, bool useCredit)
+    {
+        var totals = OwnerCategoryTotals(ownerKey, null);
+        return BuildCategoryPie(
+            OwnerVisibleCategories(ownerKey).Select(x => (x.c, useCredit ? x.credit : x.debit)),
+            useCredit ? totals.credit : totals.debit);
+    }
+
+    // Shared builder for the category-based pies (main Categories card + each owner card):
+    // one wedge per checked category (using its assigned color) plus an Uncategorized wedge.
+    private IReadOnlyList<CreditPieSlice> BuildCategoryPie(
+        IEnumerable<(Category c, decimal value)> rows, decimal uncategorizedValue)
+    {
+        var rowList = rows.ToList();
+        var colors = CategoryColorMap(rowList);
+        var parts = new List<(string Label, string Color, decimal Value)>();
+        foreach (var (c, value) in rowList)
+        {
+            if (!CatChecked(c.CategoryId)) continue;
+            parts.Add((c.Name, colors[c.CategoryId], value));
+        }
+        if (_hasUncategorized && _uncategorizedChecked && uncategorizedValue > 0m)
+        {
+            parts.Add(("Uncategorized", UncategorizedColor, uncategorizedValue));
+        }
+        return BuildCreditPie(parts);
+    }
+
+    private static IReadOnlyList<CreditPieSlice> BuildCreditPie(
+        IReadOnlyList<(string Label, string Color, decimal Value)> rows)
+    {
+        var parts = rows.Where(x => x.Value > 0m).ToList();
+        var total = parts.Sum(x => x.Value);
+        var slices = new List<CreditPieSlice>();
+        if (total <= 0m)
+        {
+            return slices;
+        }
+
+        double angle = -Math.PI / 2; // start at 12 o'clock
+        foreach (var (label, color, value) in parts)
+        {
+            var fraction = (double)(value / total);
+            var end = angle + fraction * 2 * Math.PI;
+            slices.Add(new CreditPieSlice(label, color, value, value / total, ArcPath(angle, end, fraction)));
+            angle = end;
+        }
+        return slices;
+    }
+
+    private static string ArcPath(double start, double end, double fraction)
+    {
+        // A single full-circle slice can't be drawn as an arc; emit a circle instead.
+        if (fraction >= 0.99999)
+        {
+            return "M 0 -1 A 1 1 0 1 1 0 1 A 1 1 0 1 1 0 -1 Z";
+        }
+        var x1 = Math.Cos(start).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var y1 = Math.Sin(start).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var x2 = Math.Cos(end).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var y2 = Math.Sin(end).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var largeArc = (end - start) > Math.PI ? 1 : 0;
+        return $"M 0 0 L {x1} {y1} A 1 1 0 {largeArc} 1 {x2} {y2} Z";
+    }
+}

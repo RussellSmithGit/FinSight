@@ -1,0 +1,13 @@
+.grid-wait {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 2rem 1rem;
+    width: 100%;
+    color: var(--neutral-foreground-hint, #666);
+}
+
+.grid-wait__msg {
+    font-size: 0.95rem;
+}

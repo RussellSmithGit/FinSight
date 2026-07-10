@@ -1,0 +1,760 @@
+@page "/transactions"
+@attribute [Authorize]
+@inject IAccountRepository Accounts
+@inject ITransactionRepository TransactionRepo
+@inject ICategoryRepository CategoryRepo
+@inject IUserRepository UserRepo
+@inject AuthenticationStateProvider AuthState
+@inject IToastService ToastService
+
+<PageTitle>Transactions · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.Transactions">
+<h1>Transactions</h1>
+
+@if (_userId == 0)
+{
+    <Splash Message="Loading..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="16">
+        @if (_filtersVisible)
+        {
+        <FluentCard>
+            <FluentLabel Typo="Typography.H5">Filters</FluentLabel>
+            <div class="tx-row" style="margin-top:0.5rem;">
+                <FluentSelect TOption="string" Label="Account" @bind-Value="_draftAccountKey"
+                              @bind-Value:after="OnDraftAccountChangedAsync" Width="260px">
+                    <FluentOption Value="">All accounts</FluentOption>
+                    @foreach (var acct in _accounts)
+                    {
+                        <FluentOption Value="@acct.AccountId.ToString()">@acct.Name (@acct.AccountType)</FluentOption>
+                    }
+                </FluentSelect>
+
+                <FluentSelect TOption="string" Label="Category" @bind-Value="_draftCategoryKey" Width="220px" Height="320px">
+                    <FluentOption Value="">All categories</FluentOption>
+                    <FluentOption Value="@UncategorizedKey">— Uncategorized —</FluentOption>
+                    @foreach (var cat in _categories)
+                    {
+                        <FluentOption Value="@cat.CategoryId.ToString()">@cat.Name</FluentOption>
+                    }
+                </FluentSelect>
+            </div>
+
+            <div class="tx-row tx-row-amounts" style="margin-top:0.75rem;">
+                <FluentDatePicker @bind-Value="_draftFromDate" @bind-Value:after="StateHasChanged"
+                                  Label="From date" DisabledDateFunc="FromDateDisabled" DisabledSelectable="true" />
+                <FluentDatePicker @bind-Value="_draftToDate" @bind-Value:after="StateHasChanged"
+                                  Label="To date" DisabledDateFunc="ToDateDisabled" DisabledSelectable="true" />
+
+                <div class="tx-amount-range">
+                    <label class="tx-range-label">
+                        Amount: @FormatMoney(_draftMin) – @FormatMoney(_draftMax)
+                    </label>
+                    <div class="tx-sliders">
+                        <FluentSlider TValue="int" Min="@_amountFloor" Max="@_amountCeil" Step="@_amountStep"
+                                      @bind-Value="_draftMin" @bind-Value:after="OnAmountSliderChanged" />
+                        <FluentSlider TValue="int" Min="@_amountFloor" Max="@_amountCeil" Step="@_amountStep"
+                                      @bind-Value="_draftMax" @bind-Value:after="OnAmountSliderChanged" />
+                    </div>
+                </div>
+            </div>
+
+            <div class="tx-row" style="margin-top:0.75rem;">
+                <FluentButton Appearance="Appearance.Accent" OnClick="ApplyFiltersAsync">Apply filter</FluentButton>
+                <FluentButton Appearance="Appearance.Neutral" OnClick="ClearFiltersAsync">Clear filters</FluentButton>
+            </div>
+        </FluentCard>
+        }
+
+        <FluentCard>
+            <div class="tx-card-header">
+                <FluentLabel Typo="Typography.H5">@(_pagination.TotalItemCount ?? 0) transaction(s)</FluentLabel>
+                <FluentButton Appearance="Appearance.Stealth"
+                              Title="@(_filtersVisible ? "Hide filters" : "Show filters")"
+                              OnClick="ToggleFilters"
+                              IconStart="@(_filtersVisible
+                                  ? (Icon)new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronUp()
+                                  : new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Filter())" />
+            </div>
+            <FluentDataGrid @ref="_grid" ItemsProvider="LoadGridAsync" TGridItem="Transaction"
+                            Pagination="_pagination" ResizableColumns="true" Loading="_gridLoading"
+                            Style="margin-top:0.5rem;">
+                <LoadingContent>
+                    <GridSplash Message="@_gridLoadingMessage" />
+                </LoadingContent>
+                <ChildContent>
+                <TemplateColumn Title="" Width="24px">
+                    <span class="tx-cat-bar" style="background:@CategoryColor(context)"></span>
+                </TemplateColumn>
+                <PropertyColumn Property="@(t => t.PostedDate)" Format="yyyy-MM-dd" Title="Date" Width="120px" Sortable="true" />
+                <PropertyColumn Property="@(t => t.Description)" Title="Description" Sortable="true" />
+                @if (SelectedAccountId is null)
+                {
+                    <PropertyColumn Property="@(t => t.AccountName)" Title="Account" Sortable="true" Width="150px" />
+                }
+                <PropertyColumn Property="@(t => t.CategoryName)" Title="Category" Sortable="true" Width="160px" />
+                <PropertyColumn Property="@(t => t.Amount)" Format="C2" Title="Amount" Align="Align.End" Width="120px" Sortable="true" />
+                @* Editable cells use a click-to-edit pattern: a lightweight text button by default,
+                   swapped for a native <select> only while that one cell is being edited. This keeps
+                   at most a single heavy editor live at a time instead of hundreds of Fluent web
+                   components per page, which previously leaked detached DOM and crashed the tab. *@
+                <TemplateColumn Title="Type" Width="150px" Sortable="true" SortBy="_typeSort">
+                    @if (IsEditing(context.TransactionId, "type"))
+                    {
+                        <select @ref="_editSelectRef" class="tx-inline-select"
+                                value="@(((byte)context.PurchaseKind).ToString())"
+                                @onchange="@(e => CommitTypeAsync(context, e))"
+                                @onblur="EndEdit">
+                            @foreach (var pk in PurchaseKinds)
+                            {
+                                <option value="@(((byte)pk).ToString())">@PurchaseKindLabel(pk)</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        <button type="button" class="tx-inline-display"
+                                @onclick="@(() => BeginEdit(context.TransactionId, "type"))">
+                            @PurchaseKindLabel(context.PurchaseKind)
+                        </button>
+                    }
+                </TemplateColumn>
+                <TemplateColumn Title="For" Width="220px" Sortable="true" SortBy="_forSort">
+                    @if (IsTransfer(context))
+                    {
+                        <div class="tx-transfer-cell">
+                            <select class="tx-inline-select tx-transfer-select"
+                                    value="@(context.FromUserId?.ToString() ?? "")"
+                                    @onchange="@(e => CommitTransferFromAsync(context, e))"
+                                    title="From (paid by)">
+                                <option value="">From: external</option>
+                                @foreach (var u in _users)
+                                {
+                                    <option value="@u.UserId.ToString()">From: @u.FullName</option>
+                                }
+                            </select>
+                            <span class="tx-transfer-arrow">&#8594;</span>
+                            <select class="tx-inline-select tx-transfer-select"
+                                    value="@(context.ToUserId?.ToString() ?? "")"
+                                    @onchange="@(e => CommitTransferToAsync(context, e))"
+                                    title="To (received by)">
+                                <option value="">To: external</option>
+                                @foreach (var u in _users)
+                                {
+                                    <option value="@u.UserId.ToString()">To: @u.FullName</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    else if (IsEditing(context.TransactionId, "for"))
+                    {
+                        <select @ref="_editSelectRef" class="tx-inline-select"
+                                value="@ForValue(context)"
+                                @onchange="@(e => CommitForAsync(context, e))"
+                                @onblur="EndEdit">
+                            <option value="none">None</option>
+                            <option value="all">All</option>
+                            <option value="both">Both</option>
+                            <option value="5050">50/50</option>
+                            @foreach (var u in _users)
+                            {
+                                <option value="@u.UserId.ToString()">@u.FullName</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        <button type="button" class="tx-inline-display"
+                                @onclick="@(() => BeginEdit(context.TransactionId, "for"))">
+                            @ForLabel(context)
+                        </button>
+                    }
+                </TemplateColumn>
+                <TemplateColumn Title="Assign category" Width="220px">
+                    @if (IsEditing(context.TransactionId, "cat"))
+                    {
+                        <select @ref="_editSelectRef" class="tx-inline-select"
+                                value="@(context.CategoryId?.ToString() ?? "")"
+                                @onchange="@(e => CommitCategoryAsync(context, e))"
+                                @onblur="EndEdit">
+                            <option value="">— Uncategorized —</option>
+                            @foreach (var cat in _categories)
+                            {
+                                <option value="@cat.CategoryId.ToString()">@cat.Name</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        <button type="button" class="tx-inline-display"
+                                @onclick="@(() => BeginEdit(context.TransactionId, "cat"))">
+                            @(context.CategoryName ?? "— Uncategorized —")
+                        </button>
+                    }
+                </TemplateColumn>
+                </ChildContent>
+            </FluentDataGrid>
+            <div class="tx-pager-row">
+                <div class="tx-pager">
+                    <FluentButton Appearance="Appearance.Stealth" Title="First page"
+                                  Disabled="@(_pagination.CurrentPageIndex == 0)"
+                                  OnClick="@(() => GoToPageAsync(0))"
+                                  IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronDoubleLeft())" />
+                    <FluentButton Appearance="Appearance.Stealth" Title="Previous page"
+                                  Disabled="@(_pagination.CurrentPageIndex == 0)"
+                                  OnClick="@(() => GoToPageAsync(_pagination.CurrentPageIndex - 1))"
+                                  IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronLeft())" />
+                    <span class="tx-pager__label">Page @(_pagination.CurrentPageIndex + 1) of @((_pagination.LastPageIndex ?? 0) + 1)</span>
+                    <FluentButton Appearance="Appearance.Stealth" Title="Next page"
+                                  Disabled="@(_pagination.CurrentPageIndex >= _pagination.LastPageIndex)"
+                                  OnClick="@(() => GoToPageAsync(_pagination.CurrentPageIndex + 1))"
+                                  IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronRight())" />
+                    <FluentButton Appearance="Appearance.Stealth" Title="Last page"
+                                  Disabled="@(_pagination.CurrentPageIndex >= _pagination.LastPageIndex)"
+                                  OnClick="@(() => GoToPageAsync(_pagination.LastPageIndex ?? 0))"
+                                  IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronDoubleRight())" />
+                </div>
+                <FluentSelect TOption="string" Label="Rows per page" @bind-Value="_pageSizeKey"
+                              @bind-Value:after="OnPageSizeChangedAsync" Width="110px">
+                    @foreach (var n in PageSizeOptions)
+                    {
+                        <FluentOption Value="@n.ToString()">@n</FluentOption>
+                    }
+                </FluentSelect>
+            </div>
+        </FluentCard>
+    </FluentStack>
+}
+</RequirePage>
+
+@code {
+    private const string UncategorizedKey = "__uncategorized__";
+    private static readonly int[] PageSizeOptions = { 10, 25, 50 };
+
+    private int _userId;
+    private List<Account> _accounts = new();
+    private List<Category> _categories = new();
+    private Dictionary<int, string?> _categoryColors = new();
+    private List<AppUser> _users = new();
+    // Filter values are staged in "draft" fields bound to the controls; they only take effect
+    // (copied into the "applied" fields used by the grid query) when the user clicks Apply.
+    private string _draftAccountKey = "";
+    private string _appliedAccountKey = "";
+
+    private string CategoryColor(Transaction t) =>
+        t.CategoryId is int id && _categoryColors.TryGetValue(id, out var color) && !string.IsNullOrWhiteSpace(color)
+            ? color!
+            : "transparent";
+
+    private static readonly PurchaseKind[] PurchaseKinds = TransactionLabels.Frequencies;
+
+    private static string PurchaseKindLabel(PurchaseKind kind) => TransactionLabels.FrequencyLabel(kind);
+
+    // Filters. Draft values are bound to the controls; applied values drive the grid query and
+    // are only updated when the user clicks Apply.
+    private DateTime? _draftFromDate;
+    private DateTime? _draftToDate;
+    private string _draftCategoryKey = "";
+    private DateTime? _appliedFromDate;
+    private DateTime? _appliedToDate;
+    private string _appliedCategoryKey = "";
+    private string _pageSizeKey = "25";
+
+    // Amount range. Bounds (_amountFloor/_amountCeil/_amountStep) come from the aggregate stats
+    // for the currently-selected (draft) account scope; the slider thumbs are draft values and
+    // _appliedMin/_appliedMax are what the grid actually filters on (client-side).
+    private int _amountFloor;
+    private int _amountCeil = 100;
+    private int _amountStep = 1;
+    private int _draftMin;
+    private int _draftMax = 100;
+    private int _draftMinPrev;
+    private int _draftMaxPrev = 100;
+    private int _appliedMin;
+    private int _appliedMax = 100;
+
+    // Date bounds (earliest/latest posted date) for the current draft account scope, used to
+    // constrain the From/To pickers.
+    private DateTime? _dateMin;
+    private DateTime? _dateMax;
+
+    private readonly PaginationState _pagination = new() { ItemsPerPage = 25 };
+    private FluentDataGrid<Transaction>? _grid;
+
+    // Click-to-edit state for the inline Type/For/Category editors. Only the single cell identified
+    // by (_editRowId, _editCol) renders a live <select>; every other cell is a cheap text button.
+    // This caps the number of heavy interactive elements on a page at one, instead of 3-per-row,
+    // which is what previously leaked detached DOM in the browser and crashed the tab over time.
+    private long? _editRowId;
+    private string? _editCol;
+    private ElementReference _editSelectRef;
+    private bool _focusEditor;
+
+    private bool IsEditing(long rowId, string col) => _editRowId == rowId && _editCol == col;
+
+    private void BeginEdit(long rowId, string col)
+    {
+        _editRowId = rowId;
+        _editCol = col;
+        _focusEditor = true;
+    }
+
+    private void EndEdit()
+    {
+        _editRowId = null;
+        _editCol = null;
+    }
+
+    private async Task CommitTypeAsync(Transaction tx, ChangeEventArgs e)
+    {
+        EndEdit();
+        await SetPurchaseKindAsync(tx, e.Value?.ToString());
+    }
+
+    private async Task CommitForAsync(Transaction tx, ChangeEventArgs e)
+    {
+        EndEdit();
+        await SetForWhomAsync(tx, e.Value?.ToString());
+    }
+
+    private async Task CommitCategoryAsync(Transaction tx, ChangeEventArgs e)
+    {
+        EndEdit();
+        await AssignCategoryAsync(tx, e.Value?.ToString());
+    }
+    private bool _gridLoading;
+    private string _gridLoadingMessage = "Loading transactions…";
+    // Set after a heavy reload/navigation has been kicked off; OnAfterRender clears the splash
+    // once the new page has actually painted (rendering the per-row editors is the slow part).
+    private bool _pendingLoadingReset;
+    private bool _filtersVisible = true;
+
+    // GridSort instances let the editable Type/For template columns participate in server-side
+    // sorting; QuickGrid reports their property names, which MapSort translates to sort columns.
+    private static readonly GridSort<Transaction> _typeSort = GridSort<Transaction>.ByAscending(t => t.PurchaseKind);
+    private static readonly GridSort<Transaction> _forSort = GridSort<Transaction>.ByAscending(t => t.ForKind);
+
+    private void ToggleFilters() => _filtersVisible = !_filtersVisible;
+
+    // Cache of the last server result so paging through pages doesn't re-query the
+    // database; invalidated (set to null) whenever filters or sort change.
+    private string? _cacheKey;
+    private List<Transaction> _cached = new();
+
+    private int? SelectedAccountId =>
+        int.TryParse(_appliedAccountKey, out var id) ? id : null;
+
+    private int? DraftAccountId =>
+        int.TryParse(_draftAccountKey, out var id) ? id : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (int.TryParse(idClaim, out var id))
+        {
+            _userId = id;
+            _accounts = (await Accounts.GetByOwnerAsync(_userId)).ToList();
+            _categories = (await CategoryRepo.GetByOwnerAsync(_userId)).ToList();
+            _categoryColors = _categories.ToDictionary(c => c.CategoryId, c => c.Color);
+            _users = (await UserRepo.GetAllAsync()).ToList();
+
+            // Pull aggregate bounds for the all-accounts scope, then apply the (empty) draft so the
+            // grid shows everything on first load with the slider/date pickers correctly bounded.
+            await RefreshStatsAsync();
+            CommitDraft();
+        }
+    }
+
+    // The grid's first ItemsProvider call can run before the stats-derived amount bounds and the
+    // committed applied filters are in effect, which leaves it showing an empty result. Force one
+    // refresh after the first interactive render so the initial (all-accounts) data appears.
+    private bool _initialLoadDone;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_userId != 0 && !_initialLoadDone && _grid is not null)
+        {
+            _initialLoadDone = true;
+            await RefreshGridAsync();
+            return;
+        }
+
+        // Clear the loading splash only after the new page has actually rendered. Rendering the
+        // per-row editors is the slow part of paging, so resetting here (rather than when the data
+        // provider returns) keeps the splash visible for the whole transition.
+        if (_pendingLoadingReset)
+        {
+            _pendingLoadingReset = false;
+            _gridLoading = false;
+            StateHasChanged();
+        }
+
+        // Move keyboard focus to the inline editor the moment it appears, so a single click on the
+        // cell opens it for editing without a second click to focus.
+        if (_focusEditor)
+        {
+            _focusEditor = false;
+            try { await _editSelectRef.FocusAsync(); }
+            catch (JSException) { }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    private async ValueTask<GridItemsProviderResult<Transaction>> LoadGridAsync(GridItemsProviderRequest<Transaction> request)
+    {
+        var sorts = request.GetSortByProperties()
+            .Select(MapSort)
+            .Where(s => s is not null)
+            .Select(s => s!.Value)
+            .Take(3)
+            .ToList();
+
+        var query = BuildQuery(sorts);
+        var key = CacheKey(query);
+        if (key != _cacheKey)
+        {
+            // Intentionally pass CancellationToken.None rather than request.CancellationToken.
+            // Selecting an account triggers overlapping grid loads (the grid's initial render
+            // load races with the explicit RefreshDataAsync), and QuickGrid cancels the
+            // superseded one. SqlClient surfaces that as a TaskCanceledException tied to an
+            // internal linked token; letting it escape terminates the Blazor circuit, and
+            // swallowing it can leave the grid stuck on an empty result. The query is cheap
+            // (capped row count), so we let every load run to completion and rely on QuickGrid
+            // to apply only the current load's result.
+            _cached = (await TransactionRepo.GetByAccountAsync(query, CancellationToken.None)).ToList();
+            _cacheKey = key;
+        }
+
+        // Amount range is filtered client-side from the cached set using the applied thumbs. At full
+        // range _appliedMin/_appliedMax equal the floor/ceil, so this includes every row.
+        var list = _cached.Where(t => t.Amount >= _appliedMin && t.Amount <= _appliedMax).ToList();
+
+        var count = request.Count ?? list.Count;
+        var page = list.Skip(request.StartIndex).Take(count).ToList();
+        return GridItemsProviderResult.From(page, list.Count);
+    }
+
+    // Shows the branded loading splash while the grid reloads its data (filters/sort/page-size).
+    private async Task RefreshGridAsync(string message = "Loading transactions…")
+    {
+        if (_grid is null)
+        {
+            return;
+        }
+        _gridLoadingMessage = message;
+        _gridLoading = true;
+        StateHasChanged();
+        await Task.Yield();              // flush the splash to the client before the heavy reload
+        _pendingLoadingReset = true;    // OnAfterRender clears the splash once the page has painted
+        await _grid.RefreshDataAsync();
+    }
+
+    // Navigates to a page, keeping the branded splash on screen for the whole transition. Paging is
+    // served from the in-memory cache, so the perceptible cost is re-rendering the page's editors.
+    private async Task GoToPageAsync(int pageIndex)
+    {
+        if (pageIndex < 0 || pageIndex > (_pagination.LastPageIndex ?? 0) || pageIndex == _pagination.CurrentPageIndex)
+        {
+            return;
+        }
+        _gridLoadingMessage = $"Loading page {pageIndex + 1} of {(_pagination.LastPageIndex ?? 0) + 1}…";
+        _gridLoading = true;
+        StateHasChanged();
+        await Task.Yield();              // flush the splash before the page's editors re-render
+        _pendingLoadingReset = true;
+        await _pagination.SetCurrentPageIndexAsync(pageIndex);
+    }
+
+    // Loads aggregate amount/date bounds for the current DRAFT account scope and resets the draft
+    // slider to the full range. Called on first load, when the account selection changes, and when
+    // filters are cleared. Does NOT refresh the grid (that happens on Apply).
+    private async Task RefreshStatsAsync()
+    {
+        var accountId = DraftAccountId;
+        var stats = await TransactionRepo.GetFilterStatsAsync(
+            accountId, accountId is null ? _userId : null, CancellationToken.None);
+
+        if (stats.TransactionCount == 0 || stats.MinAmount is null || stats.MaxAmount is null)
+        {
+            _amountFloor = 0;
+            _amountCeil = 100;
+            _dateMin = null;
+            _dateMax = null;
+        }
+        else
+        {
+            _amountFloor = (int)Math.Floor(stats.MinAmount.Value);
+            _amountCeil = (int)Math.Ceiling(stats.MaxAmount.Value);
+            _dateMin = stats.MinDate?.Date;
+            _dateMax = stats.MaxDate?.Date;
+        }
+        if (_amountCeil <= _amountFloor)
+        {
+            _amountCeil = _amountFloor + 1;
+        }
+        _amountStep = Math.Max(1, (_amountCeil - _amountFloor) / 200);
+
+        // Reset the draft thumbs to the full range and clamp any draft dates into the new bounds.
+        _draftMin = _draftMinPrev = _amountFloor;
+        _draftMax = _draftMaxPrev = _amountCeil;
+        if (_draftFromDate is { } f && (_dateMin is { } dmin && f.Date < dmin || _dateMax is { } dmax && f.Date > dmax))
+        {
+            _draftFromDate = null;
+        }
+        if (_draftToDate is { } t && (_dateMin is { } dmin2 && t.Date < dmin2 || _dateMax is { } dmax2 && t.Date > dmax2))
+        {
+            _draftToDate = null;
+        }
+    }
+
+    // Copies the draft filter values into the applied set used by the grid query.
+    private void CommitDraft()
+    {
+        _appliedAccountKey = _draftAccountKey;
+        _appliedCategoryKey = _draftCategoryKey;
+        _appliedFromDate = _draftFromDate;
+        _appliedToDate = _draftToDate;
+        _appliedMin = _draftMin;
+        _appliedMax = _draftMax;
+    }
+
+    private TransactionQuery BuildQuery(IReadOnlyList<TransactionSort> sorts) => new()
+    {
+        AccountId = SelectedAccountId,
+        OwnerUserId = SelectedAccountId is null ? _userId : null,
+        FromDate = _appliedFromDate?.Date,
+        ToDate = _appliedToDate?.Date,
+        UncategorizedOnly = _appliedCategoryKey == UncategorizedKey,
+        CategoryId = int.TryParse(_appliedCategoryKey, out var categoryId) ? categoryId : null,
+        Top = 10000,
+        Sorts = sorts
+    };
+
+    private static TransactionSort? MapSort(SortedProperty property)
+    {
+        var descending = property.Direction == SortDirection.Descending;
+        return property.PropertyName switch
+        {
+            nameof(Transaction.PostedDate) => new TransactionSort(TransactionSortColumn.PostedDate, descending),
+            nameof(Transaction.Description) => new TransactionSort(TransactionSortColumn.Description, descending),
+            nameof(Transaction.Amount) => new TransactionSort(TransactionSortColumn.Amount, descending),
+            nameof(Transaction.CategoryName) => new TransactionSort(TransactionSortColumn.Category, descending),
+            nameof(Transaction.AccountName) => new TransactionSort(TransactionSortColumn.Account, descending),
+            nameof(Transaction.PurchaseKind) => new TransactionSort(TransactionSortColumn.Type, descending),
+            nameof(Transaction.ForKind) => new TransactionSort(TransactionSortColumn.For, descending),
+            _ => null
+        };
+    }
+
+    private static string CacheKey(TransactionQuery q) =>
+        string.Join("|", q.AccountId, q.OwnerUserId, q.FromDate, q.ToDate, q.CategoryId, q.UncategorizedOnly,
+            string.Join(",", q.Sorts.Select(s => $"{s.Column}:{s.Descending}")));
+
+    private static string FormatMoney(int value) => value.ToString("C0");
+
+    // From picker disables dates outside the available range and any date after the chosen To date.
+    private bool FromDateDisabled(DateTime date) =>
+        (_dateMin is { } min && date.Date < min) ||
+        (_dateMax is { } max && date.Date > max) ||
+        (_draftToDate is { } to && date.Date > to.Date);
+
+    // To picker disables dates outside the available range and any date before the chosen From date.
+    private bool ToDateDisabled(DateTime date) =>
+        (_dateMin is { } min && date.Date < min) ||
+        (_dateMax is { } max && date.Date > max) ||
+        (_draftFromDate is { } from && date.Date < from.Date);
+
+    // Changing the account refreshes the amount/date bounds (so the slider and pickers reflect that
+    // account) but does NOT run the query — the user applies all filters together via Apply.
+    private async Task OnDraftAccountChangedAsync()
+    {
+        await RefreshStatsAsync();
+        StateHasChanged();
+    }
+
+    private void OnAmountSliderChanged()
+    {
+        // Prevent the two thumbs from crossing: detect which one moved and clamp the other.
+        if (_draftMin != _draftMinPrev && _draftMin > _draftMax)
+        {
+            _draftMin = _draftMax;
+        }
+        if (_draftMax != _draftMaxPrev && _draftMax < _draftMin)
+        {
+            _draftMax = _draftMin;
+        }
+        _draftMinPrev = _draftMin;
+        _draftMaxPrev = _draftMax;
+    }
+
+    private async Task ApplyFiltersAsync()
+    {
+        if (_grid is null)
+        {
+            return;
+        }
+        CommitDraft();
+        _cacheKey = null;
+
+        // Show the splash and flush it to the client BEFORE any heavy work. SetCurrentPageIndexAsync
+        // re-runs the grid's data provider (a DB query, since _cacheKey was just cleared), so it must
+        // happen after the splash has painted — otherwise the page appears frozen until the query
+        // finishes and the splash only flashes at the very end.
+        _gridLoadingMessage = "Loading transactions…";
+        _gridLoading = true;
+        StateHasChanged();
+        await Task.Yield();
+
+        _pendingLoadingReset = true;    // OnAfterRender clears the splash once the page has painted
+        await _pagination.SetCurrentPageIndexAsync(0);
+        await _grid.RefreshDataAsync();
+    }
+
+    private async Task OnPageSizeChangedAsync()
+    {
+        if (int.TryParse(_pageSizeKey, out var size))
+        {
+            _gridLoadingMessage = "Updating page size…";
+            _gridLoading = true;
+            StateHasChanged();
+            await Task.Yield();
+            _pendingLoadingReset = true;
+            await _pagination.SetItemsPerPageAsync(size);
+        }
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _draftAccountKey = "";
+        _draftCategoryKey = "";
+        _draftFromDate = null;
+        _draftToDate = null;
+        await RefreshStatsAsync();
+        await ApplyFiltersAsync();
+    }
+
+    private async Task AssignCategoryAsync(Transaction tx, string? value)
+    {
+        int? categoryId = int.TryParse(value, out var id) ? id : null;
+        var resultingKind = await TransactionRepo.SetCategoryAsync(tx.TransactionId, categoryId, _userId);
+
+        // Update the row in place so the change shows without a full reload (mirrors the For /
+        // Frequency editors). A re-query is only needed when a category filter is active, since the
+        // row may then need to drop in/out of the filtered result.
+        tx.CategoryId = categoryId;
+        tx.CategoryName = categoryId is int cid
+            ? _categories.FirstOrDefault(c => c.CategoryId == cid)?.Name
+            : null;
+        // The transaction may have inherited the category's default type when it was previously None.
+        tx.PurchaseKind = resultingKind;
+
+        ToastService.ShowSuccess("Category updated.");
+
+        var categoryFilterActive = !string.IsNullOrEmpty(_appliedCategoryKey);
+        if (categoryFilterActive)
+        {
+            _cacheKey = null;
+            await RefreshGridAsync();
+        }
+        // Otherwise the in-place mutations above are enough: Blazor re-renders
+        // automatically when this async handler completes (same as the For /
+        // Frequency editors), so no explicit StateHasChanged() is needed — calling
+        // it here forced a second full re-render of the grid's inline dropdowns.
+    }
+
+    private async Task SetPurchaseKindAsync(Transaction tx, string? value)
+    {
+        if (!byte.TryParse(value, out var raw))
+        {
+            return;
+        }
+        var kind = (PurchaseKind)raw;
+        tx.PurchaseKind = kind;
+        await TransactionRepo.SetPurchaseKindAsync(tx.TransactionId, kind, _userId);
+        ToastService.ShowSuccess("Purchase type updated.");
+    }
+
+    private static string ForValue(Transaction tx) => tx.ForKind switch
+    {
+        TransactionForKind.All => "all",
+        TransactionForKind.Both => "both",
+        TransactionForKind.Split5050 => "5050",
+        TransactionForKind.User => tx.ForUserId?.ToString() ?? "none",
+        _ => "none"
+    };
+
+    // Display label for the read-only "For" cell (the click-to-edit text button).
+    private static string ForLabel(Transaction tx) => tx.ForKind switch
+    {
+        TransactionForKind.All => "All",
+        TransactionForKind.Both => "Both",
+        TransactionForKind.Split5050 => "50/50",
+        TransactionForKind.User => tx.ForUserName ?? "User",
+        _ => "None"
+    };
+
+    // A transaction is a transfer when its category is typed as "Transfer". Transfers use the
+    // From/To users (an expense for From, income for To) instead of the "for whom" assignment.
+    private bool IsTransfer(Transaction tx)
+    {
+        if (tx.CategoryId is not int cid)
+        {
+            return false;
+        }
+        var cat = _categories.FirstOrDefault(c => c.CategoryId == cid);
+        return cat is not null
+            && string.Equals(cat.CategoryTypeName, "Transfer", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task CommitTransferFromAsync(Transaction tx, ChangeEventArgs e)
+    {
+        tx.FromUserId = int.TryParse(e.Value?.ToString(), out var uid) ? uid : null;
+        tx.FromUserName = tx.FromUserId is null ? null : _users.FirstOrDefault(u => u.UserId == tx.FromUserId)?.FullName;
+        await TransactionRepo.SetTransferAsync(tx.TransactionId, tx.FromUserId, tx.ToUserId, _userId);
+        ToastService.ShowSuccess("Transfer 'from' updated.");
+    }
+
+    private async Task CommitTransferToAsync(Transaction tx, ChangeEventArgs e)
+    {
+        tx.ToUserId = int.TryParse(e.Value?.ToString(), out var uid) ? uid : null;
+        tx.ToUserName = tx.ToUserId is null ? null : _users.FirstOrDefault(u => u.UserId == tx.ToUserId)?.FullName;
+        await TransactionRepo.SetTransferAsync(tx.TransactionId, tx.FromUserId, tx.ToUserId, _userId);
+        ToastService.ShowSuccess("Transfer 'to' updated.");
+    }
+
+    private async Task SetForWhomAsync(Transaction tx, string? value)
+    {
+        TransactionForKind kind;
+        int? forUserId = null;
+        if (value == "all")
+        {
+            kind = TransactionForKind.All;
+        }
+        else if (value == "both")
+        {
+            kind = TransactionForKind.Both;
+        }
+        else if (value == "5050")
+        {
+            kind = TransactionForKind.Split5050;
+        }
+        else if (int.TryParse(value, out var uid))
+        {
+            kind = TransactionForKind.User;
+            forUserId = uid;
+        }
+        else
+        {
+            kind = TransactionForKind.None;
+        }
+
+        tx.ForKind = kind;
+        tx.ForUserId = forUserId;
+        tx.ForUserName = forUserId is null ? null : _users.FirstOrDefault(u => u.UserId == forUserId)?.FullName;
+        await TransactionRepo.SetForWhomAsync(tx.TransactionId, kind, forUserId, _userId);
+        ToastService.ShowSuccess("Updated who this is for.");
+    }
+}

@@ -1,0 +1,464 @@
+@page "/reports"
+@attribute [Authorize]
+@inject ICategoryRepository CategoryRepo
+@inject ITransactionRepository TransactionRepo
+@inject IUserRepository UserRepo
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>Reports · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.Reports">
+<h1>Reports</h1>
+
+@if (_userId == 0)
+{
+    <Splash Message="Loading reports..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="16">
+    <FluentCard>
+        <div class="rpt-card-header">
+            <div class="rpt-filters-title">
+                <FluentLabel Typo="Typography.H5">Filters</FluentLabel>
+                @if (!_filtersExpanded && _appliedFilters.Count > 0)
+                {
+                    <FluentBadge Appearance="Appearance.Accent" Circular="true">@_appliedFilters.Count</FluentBadge>
+                    @foreach (var f in _appliedFilters)
+                    {
+                        <FluentBadge Appearance="Appearance.Neutral">@f</FluentBadge>
+                    }
+                }
+                else if (!_filtersExpanded)
+                {
+                    <span class="rpt-muted">No filters applied</span>
+                }
+            </div>
+            <FluentButton Appearance="Appearance.Stealth"
+                          Title="@(_filtersExpanded ? "Collapse filters" : "Expand filters")"
+                          OnClick="ToggleFilters"
+                          IconStart="@(_filtersExpanded
+                              ? (Icon)new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronUp()
+                              : new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronDown())" />
+        </div>
+        @if (_filtersExpanded)
+        {
+        <div class="rpt-filters">
+            <div class="rpt-filter-row">
+                <FluentSelect TOption="string" Label="Period" @bind-Value="_dateMode"
+                              @bind-Value:after="StateHasChanged" Width="150px">
+                    <FluentOption Value="all">All dates</FluentOption>
+                    <FluentOption Value="year">Year</FluentOption>
+                    <FluentOption Value="quarter">Quarter</FluentOption>
+                    <FluentOption Value="month">Month</FluentOption>
+                </FluentSelect>
+
+                @if (_dateMode is "year" or "quarter" or "month")
+                {
+                    <FluentSelect TOption="string" Label="Year" @bind-Value="_yearKey" Width="110px">
+                        @foreach (var y in _years)
+                        {
+                            <FluentOption Value="@y.ToString()">@y</FluentOption>
+                        }
+                    </FluentSelect>
+                }
+                @if (_dateMode == "quarter")
+                {
+                    <FluentSelect TOption="string" Label="Quarter" @bind-Value="_quarterKey" Width="110px">
+                        <FluentOption Value="1">Q1</FluentOption>
+                        <FluentOption Value="2">Q2</FluentOption>
+                        <FluentOption Value="3">Q3</FluentOption>
+                        <FluentOption Value="4">Q4</FluentOption>
+                    </FluentSelect>
+                }
+                @if (_dateMode == "month")
+                {
+                    <FluentSelect TOption="string" Label="Month" @bind-Value="_monthKey" Width="140px">
+                        @for (var m = 1; m <= 12; m++)
+                        {
+                            var mv = m;
+                            <FluentOption Value="@mv.ToString()">@System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(mv)</FluentOption>
+                        }
+                    </FluentSelect>
+                }
+
+                <FluentSelect TOption="string" Label="For (whom)" @bind-Value="_forKey"
+                              @bind-Value:after="StateHasChanged" Width="220px" Height="320px">
+                    <FluentOption Value="">(Everyone — all columns)</FluentOption>
+                    @foreach (var u in _users)
+                    {
+                        <FluentOption Value="@($"u:{u.UserId}")">@u.FullName</FluentOption>
+                    }
+                    <FluentOption Value="none">(Not set)</FluentOption>
+                </FluentSelect>
+            </div>
+
+            <div class="rpt-cat-filter">
+                <div class="rpt-cat-head">
+                    <span class="rpt-cat-title">Categories</span>
+                    <FluentButton Appearance="Appearance.Stealth" OnClick="() => SetAllCategories(true)">All</FluentButton>
+                    <FluentButton Appearance="Appearance.Stealth" OnClick="() => SetAllCategories(false)">None</FluentButton>
+                </div>
+                <div class="rpt-cat-list">
+                    @foreach (var c in _categories)
+                    {
+                        <FluentCheckbox Label="@c.Name"
+                                        Value="@CatChecked(c.CategoryId)"
+                                        ValueChanged="@((bool v) => SetCategoryChecked(c.CategoryId, v))" />
+                    }
+                    <FluentCheckbox Label="Uncategorized"
+                                    Value="@_uncategorizedChecked"
+                                    ValueChanged="@(v => { _uncategorizedChecked = v; StateHasChanged(); })" />
+                </div>
+            </div>
+
+            <div class="rpt-filter-actions">
+                <FluentButton Appearance="Appearance.Accent" OnClick="ApplyFiltersAsync">Apply</FluentButton>
+                <FluentButton Appearance="Appearance.Neutral" OnClick="ResetFiltersAsync">Reset</FluentButton>
+            </div>
+        </div>
+        }
+    </FluentCard>
+
+    <FluentCard>
+        @if (_loading)
+        {
+            <GridWait />
+        }
+        else
+        {
+            var columns = VisibleColumns();
+            var rows = BuildRows(columns);
+            if (rows.Count == 0)
+            {
+                <span class="rpt-muted">No transactions match the selected filters.</span>
+            }
+            else
+            {
+                <table class="report-table">
+                    <thead>
+                        <tr>
+                            <th class="rpt-left rpt-sortable" @onclick='() => SetSort("category")'><span>Category</span>@SortIndicator("category")</th>
+                            <th class="rpt-num rpt-sortable" @onclick='() => SetSort("txns")'><span>Total Transactions</span>@SortIndicator("txns")</th>
+                            <th class="rpt-num rpt-sortable" @onclick='() => SetSort("total")'><span>Total Amount</span>@SortIndicator("total")</th>
+                            @foreach (var col in columns)
+                            {
+                                <th class="rpt-num rpt-sortable" @onclick="() => SetSort(col.Key)"><span>@col.Label</span>@SortIndicator(col.Key)</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in rows)
+                        {
+                            <tr>
+                                <td class="rpt-left">@row.CategoryName</td>
+                                <td class="rpt-num">@row.TxnCount</td>
+                                <td class="rpt-num">@row.TotalAmount.ToString("C2")</td>
+                                @foreach (var col in columns)
+                                {
+                                    <td class="rpt-num">@row.ColumnAmounts[col.Key].ToString("C2")</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            <td class="rpt-left">Total</td>
+                            <td class="rpt-num">@rows.Sum(r => r.TxnCount)</td>
+                            <td class="rpt-num">@rows.Sum(r => r.TotalAmount).ToString("C2")</td>
+                            @foreach (var col in columns)
+                            {
+                                <td class="rpt-num">@rows.Sum(r => r.ColumnAmounts[col.Key]).ToString("C2")</td>
+                            }
+                        </tr>
+                    </tfoot>
+                </table>
+            }
+        }
+    </FluentCard>
+    </FluentStack>
+}
+</RequirePage>
+
+@code {
+    private int _userId;
+    private List<Category> _categories = new();
+    private List<AppUser> _users = new();
+    private IReadOnlyList<ReportCategoryCell> _cells = Array.Empty<ReportCategoryCell>();
+    private bool _loading;
+    private bool _filtersExpanded = true;
+    private readonly List<string> _appliedFilters = new();
+
+    // Category include/exclude state (checked = included as a row). Default all on.
+    private readonly Dictionary<int, bool> _categoryChecked = new();
+    private bool _uncategorizedChecked = true;
+
+    // Filter draft values (date applied only on Apply; For / category filters are instant).
+    private string _dateMode = "all";
+    private string _yearKey = DateTime.Today.Year.ToString();
+    private string _quarterKey = (((DateTime.Today.Month - 1) / 3) + 1).ToString();
+    private string _monthKey = DateTime.Today.Month.ToString();
+    private string _forKey = "";
+    private List<int> _years = new();
+
+    // Sort state. Key is "category" | "txns" | "total" | a column key ("u:{id}" / "none").
+    private string _sortKey = "category";
+    private bool _sortDesc;
+
+    private sealed record Column(string Key, string Label, int? UserId);
+
+    private sealed class ReportRow
+    {
+        public string CategoryName { get; init; } = string.Empty;
+        public int TxnCount { get; init; }
+        public decimal TotalAmount { get; init; }
+        public Dictionary<string, decimal> ColumnAmounts { get; init; } = new();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (!int.TryParse(idClaim, out var id))
+        {
+            return;
+        }
+        _userId = id;
+
+        _categories = (await CategoryRepo.GetByOwnerAsync(_userId)).ToList();
+        _users = (await UserRepo.GetAllAsync()).ToList();
+        foreach (var c in _categories) _categoryChecked[c.CategoryId] = true;
+
+        var stats = await TransactionRepo.GetFilterStatsAsync(null, _userId, CancellationToken.None);
+        var minYear = stats.MinDate?.Year ?? DateTime.Today.Year;
+        var maxYear = stats.MaxDate?.Year ?? DateTime.Today.Year;
+        _years = Enumerable.Range(minYear, maxYear - minYear + 1).Reverse().ToList();
+        _yearKey = maxYear.ToString();
+
+        await LoadAsync();
+    }
+
+    private async Task ApplyFiltersAsync() => await LoadAsync();
+
+    private async Task ResetFiltersAsync()
+    {
+        _dateMode = "all";
+        _forKey = "";
+        SetAllCategories(true);
+        _uncategorizedChecked = true;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        var (from, to) = ResolveDateRange();
+        _cells = await TransactionRepo.GetReportCategoryMatrixAsync(_userId, from, to, CancellationToken.None);
+        BuildAppliedFilterSummary(from, to);
+
+        _loading = false;
+        StateHasChanged();
+    }
+
+    private void ToggleFilters()
+    {
+        _filtersExpanded = !_filtersExpanded;
+        StateHasChanged();
+    }
+
+    private void BuildAppliedFilterSummary(DateTime? from, DateTime? to)
+    {
+        _appliedFilters.Clear();
+        switch (_dateMode)
+        {
+            case "year":
+                _appliedFilters.Add($"Year {_yearKey}");
+                break;
+            case "quarter":
+                _appliedFilters.Add($"Q{_quarterKey} {_yearKey}");
+                break;
+            case "month":
+                if (int.TryParse(_monthKey, out var mm))
+                {
+                    _appliedFilters.Add($"{System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(mm)} {_yearKey}");
+                }
+                break;
+        }
+
+        if (_forKey == "none")
+        {
+            _appliedFilters.Add("For: (not set)");
+        }
+        else if (_forKey.StartsWith("u:", StringComparison.Ordinal)
+                 && int.TryParse(_forKey[2..], out var uid))
+        {
+            _appliedFilters.Add($"For: {_users.FirstOrDefault(u => u.UserId == uid)?.FullName ?? "User"}");
+        }
+    }
+
+    private (DateTime? from, DateTime? to) ResolveDateRange()
+    {
+        var year = int.TryParse(_yearKey, out var y) ? y : DateTime.Today.Year;
+        var quarter = int.TryParse(_quarterKey, out var q) ? q : 1;
+        var month = int.TryParse(_monthKey, out var m) ? m : 1;
+        return _dateMode switch
+        {
+            "year" => (new DateTime(year, 1, 1), new DateTime(year, 12, 31)),
+            "quarter" => QuarterRange(year, quarter),
+            "month" => (new DateTime(year, month, 1), new DateTime(year, month, DateTime.DaysInMonth(year, month))),
+            _ => (null, null)
+        };
+    }
+
+    private static (DateTime?, DateTime?) QuarterRange(int year, int quarter)
+    {
+        var start = new DateTime(year, (quarter - 1) * 3 + 1, 1);
+        return (start, start.AddMonths(3).AddDays(-1));
+    }
+
+    private bool CatChecked(int categoryId) =>
+        !_categoryChecked.TryGetValue(categoryId, out var v) || v;
+
+    private void SetCategoryChecked(int categoryId, bool value)
+    {
+        _categoryChecked[categoryId] = value;
+        StateHasChanged();
+    }
+
+    private void SetAllCategories(bool value)
+    {
+        foreach (var c in _categories) _categoryChecked[c.CategoryId] = value;
+        _uncategorizedChecked = value;
+        StateHasChanged();
+    }
+
+    // The full set of "for whom" columns present in the loaded data: one per individual
+    // user (ForKind = User), plus a "(not set)" column when any None/All transactions exist.
+    private List<Column> AllColumns()
+    {
+        var columns = new List<Column>();
+        var userIds = _cells
+            .Where(c => c.ForKind == TransactionForKind.User && c.ForUserId is not null)
+            .Select(c => c.ForUserId!.Value)
+            .Distinct()
+            .ToList();
+
+        foreach (var uid in userIds
+                     .OrderBy(uid => _users.FirstOrDefault(u => u.UserId == uid)?.FullName ?? $"User {uid}",
+                              StringComparer.OrdinalIgnoreCase))
+        {
+            var name = _users.FirstOrDefault(u => u.UserId == uid)?.FullName ?? $"User {uid}";
+            columns.Add(new Column($"u:{uid}", name, uid));
+        }
+
+        if (_cells.Any(c => c.ForKind is TransactionForKind.None or TransactionForKind.All))
+        {
+            columns.Add(new Column("none", "(Not set)", null));
+        }
+
+        return columns;
+    }
+
+    // Columns to actually display: all of them, unless the "For" filter narrows to a single one.
+    private List<Column> VisibleColumns()
+    {
+        var all = AllColumns();
+        if (string.IsNullOrEmpty(_forKey))
+        {
+            return all;
+        }
+        return all.Where(c => c.Key == _forKey).ToList();
+    }
+
+    // Weight a cell contributes to a given column. A specific user's column gets that user's own
+    // transactions (100%), plus a share of the shared kinds: Both = 100%, 50/50 = 50%. The
+    // "(not set)" column gets the None/All transactions (100%).
+    private static decimal ColumnWeight(Column col, ReportCategoryCell cell)
+    {
+        if (col.UserId is int uid)
+        {
+            if (cell.ForKind == TransactionForKind.User && cell.ForUserId == uid) return 1m;
+            if (cell.ForKind == TransactionForKind.Both) return 1m;
+            if (cell.ForKind == TransactionForKind.Split5050) return 0.5m;
+            return 0m;
+        }
+        // "(not set)" column.
+        return cell.ForKind is TransactionForKind.None or TransactionForKind.All ? 1m : 0m;
+    }
+
+    private void SetSort(string key)
+    {
+        if (_sortKey == key)
+        {
+            _sortDesc = !_sortDesc;
+        }
+        else
+        {
+            _sortKey = key;
+            // Category defaults to A→Z; numeric columns default to largest first.
+            _sortDesc = key != "category";
+        }
+        StateHasChanged();
+    }
+
+    private string SortIndicator(string key) =>
+        _sortKey == key ? (_sortDesc ? " ▼" : " ▲") : "";
+
+    private List<ReportRow> ApplySort(List<ReportRow> rows)
+    {
+        if (_sortKey == "category")
+        {
+            return (_sortDesc
+                    ? rows.OrderByDescending(r => r.CategoryName, StringComparer.OrdinalIgnoreCase)
+                    : rows.OrderBy(r => r.CategoryName, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        Func<ReportRow, decimal> num = _sortKey switch
+        {
+            "txns" => r => r.TxnCount,
+            "total" => r => r.TotalAmount,
+            _ => r => r.ColumnAmounts.TryGetValue(_sortKey, out var v) ? v : 0m
+        };
+
+        var ordered = _sortDesc ? rows.OrderByDescending(num) : rows.OrderBy(num);
+        return ordered.ThenBy(r => r.CategoryName, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private List<ReportRow> BuildRows(List<Column> columns)
+    {
+        var rows = new List<ReportRow>();
+        var selectingSingleColumn = !string.IsNullOrEmpty(_forKey);
+
+        foreach (var group in _cells.GroupBy(c => c.CategoryId))
+        {
+            var included = group.Key is int cid ? CatChecked(cid) : _uncategorizedChecked;
+            if (!included) continue;
+
+            var cells = group.ToList();
+            var columnAmounts = new Dictionary<string, decimal>();
+            foreach (var col in columns)
+            {
+                columnAmounts[col.Key] = cells.Sum(c => ColumnWeight(col, c) * c.Amount);
+            }
+
+            // When narrowed to a single person/column, hide categories that person has no share in.
+            if (selectingSingleColumn && columns.Count == 1 && columnAmounts[columns[0].Key] == 0m)
+            {
+                continue;
+            }
+
+            rows.Add(new ReportRow
+            {
+                CategoryName = group.First().CategoryName ?? "Uncategorized",
+                TxnCount = cells.Sum(c => c.TxnCount),
+                TotalAmount = cells.Sum(c => c.Amount),
+                ColumnAmounts = columnAmounts
+            });
+        }
+
+        return ApplySort(rows);
+    }
+}

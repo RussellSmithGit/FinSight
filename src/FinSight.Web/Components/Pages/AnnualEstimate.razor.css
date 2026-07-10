@@ -1,0 +1,338 @@
+.ae-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.ae-page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.ae-toolbar {
+    display: flex;
+    gap: 8px;
+}
+
+.ae-muted {
+    color: var(--neutral-foreground-hint, #888);
+    font-size: 0.9rem;
+}
+
+.ae-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 12px;
+}
+
+.ae-bucket-filter {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ae-bucket-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ae-bucket-title {
+    font-weight: 600;
+}
+
+.ae-bucket-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+    padding: 8px 12px;
+    border: 1px solid var(--neutral-stroke-rest, #e0e0e0);
+    border-radius: 6px;
+}
+
+/* ---- pie chart ------------------------------------------------------------- */
+.ae-breakdown {
+    display: flex;
+    gap: 32px;
+    flex-wrap: wrap;
+    align-items: flex-start;
+}
+
+.ae-breakdown-col {
+    flex: 1 1 360px;
+    min-width: 320px;
+}
+
+.ae-income-table {
+    width: auto;
+    min-width: 240px;
+    margin-top: 0;
+}
+
+.ae-pie-wrap {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+
+.ae-pie {
+    width: 220px;
+    height: 220px;
+    flex: 0 0 auto;
+}
+
+/* Keep the income pie and its table side-by-side within the half-width column.
+   Defined after the base .ae-pie-wrap / .ae-pie rules so these overrides win. */
+.ae-pie-wrap.ae-pie-wrap-tight {
+    flex-wrap: nowrap;
+    gap: 16px;
+    align-items: flex-start;
+}
+
+.ae-pie.ae-pie-sm {
+    width: 150px;
+    height: 150px;
+}
+
+.ae-pie-wrap-tight .ae-income-table {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.ae-pie path {
+    stroke: var(--neutral-layer-1, #fff);
+    stroke-width: 0.01;
+}
+
+.ae-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ae-legend-item {
+    display: grid;
+    grid-template-columns: 16px 140px auto;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.92rem;
+}
+
+.ae-legend-val {
+    font-variant-numeric: tabular-nums;
+    color: var(--neutral-foreground-hint, #888);
+}
+
+.ae-swatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    margin-right: 6px;
+    vertical-align: middle;
+}
+
+/* ---- tables ---------------------------------------------------------------- */
+.ae-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+    margin-top: 8px;
+}
+
+.ae-table th,
+.ae-table td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--neutral-stroke-rest, #e6e6e6);
+    white-space: nowrap;
+}
+
+.ae-table thead th {
+    text-align: right;
+    font-weight: 600;
+    border-bottom: 2px solid var(--neutral-stroke-rest, #d0d0d0);
+}
+
+.ae-table thead th.ae-sortable {
+    cursor: pointer;
+    user-select: none;
+}
+
+.ae-table thead th.ae-sortable:hover {
+    color: var(--accent-foreground-rest, #0f6cbd);
+}
+
+.ae-table .ae-left {
+    text-align: left;
+}
+
+.ae-table .ae-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.ae-table tbody tr:nth-child(even) td {
+    background: var(--neutral-fill-stealth-hover, #f3f3f3);
+}
+
+.ae-table tbody tr:hover td {
+    background: var(--neutral-fill-stealth-active, #e9e9e9);
+}
+
+.ae-table tfoot td {
+    font-weight: 700;
+    border-top: 2px solid var(--neutral-stroke-rest, #d0d0d0);
+    border-bottom: none;
+}
+
+/* Extra summary rows below the expense total: lighter weight, no heavy divider. */
+.ae-table tfoot tr.ae-row-income td,
+.ae-table tfoot tr.ae-row-delta td,
+.ae-table tfoot tr.ae-row-transfer td,
+.ae-table tfoot tr.ae-row-custom td {
+    font-weight: 500;
+    border-top: none;
+}
+
+.ae-table tfoot tr.ae-row-delta td {
+    font-style: italic;
+    color: var(--neutral-foreground-hint, #666);
+}
+
+.ae-table tfoot tr.ae-row-net td {
+    font-weight: 800;
+    border-top: 2px solid var(--neutral-stroke-rest, #d0d0d0);
+}
+
+.ae-custom-remove {
+    border: none;
+    background: transparent;
+    color: var(--neutral-foreground-hint, #888);
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+    padding: 0 6px 0 0;
+    border-radius: 4px;
+}
+
+.ae-custom-remove:hover {
+    color: var(--error, #c4314b);
+}
+
+.ae-custom-form {
+    display: flex;
+    gap: 12px;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    margin-top: 16px;
+    margin-bottom: 6px;
+}
+
+.ae-swatch-manual {
+    background: repeating-linear-gradient(45deg,
+        var(--neutral-stroke-rest, #c0c0c0) 0 2px,
+        transparent 2px 4px);
+    border: 1px solid var(--neutral-stroke-rest, #c0c0c0);
+}
+
+.ae-swatch-transfer {
+    background: #6a4fb3;
+    border: 1px solid #6a4fb3;
+}
+
+.ae-dialog-form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 320px;
+}
+
+/* ---- drill-down (expandable transactions) --------------------------------- */
+.ae-expand-col {
+    width: 28px;
+    padding-right: 0 !important;
+}
+
+.ae-expand-btn {
+    border: none;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 0.9rem;
+    line-height: 1;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+
+.ae-expand-btn:hover {
+    background: var(--neutral-fill-stealth-hover, rgba(0, 0, 0, 0.06));
+    color: var(--accent-foreground-rest, #0f6cbd);
+}
+
+.ae-subrow > td {
+    background: var(--neutral-layer-2, #fafafa) !important;
+    padding: 8px 12px 12px 40px;
+}
+
+.ae-subtable {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+}
+
+.ae-subtable th,
+.ae-subtable td {
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--neutral-stroke-rest, #ececec);
+    white-space: nowrap;
+}
+
+.ae-subtable thead th {
+    font-weight: 600;
+    color: var(--neutral-foreground-hint, #777);
+}
+
+.ae-subtable .ae-left {
+    text-align: left;
+}
+
+.ae-subtable .ae-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.ae-inline-display {
+    display: inline-block;
+    max-width: 100%;
+    border: 1px solid transparent;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    padding: 3px 6px;
+    border-radius: var(--control-corner-radius, 4px);
+    cursor: pointer;
+}
+
+.ae-inline-display:hover,
+.ae-inline-display:focus-visible {
+    border-color: var(--neutral-stroke-rest, #c0c0c0);
+    background: var(--neutral-fill-stealth-hover, rgba(0, 0, 0, 0.04));
+}
+
+.ae-inline-select {
+    width: 100%;
+    padding: 3px 6px;
+    font: inherit;
+    color: inherit;
+    background: var(--neutral-fill-input-rest, #fff);
+    border: 1px solid var(--accent-fill-rest, #3e4967);
+    border-radius: var(--control-corner-radius, 4px);
+}

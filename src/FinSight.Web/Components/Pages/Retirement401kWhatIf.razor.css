@@ -1,0 +1,201 @@
+.k-page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+}
+
+.k-pick {
+    width: 2.5rem;
+    text-align: center;
+}
+
+.k-table tr.k-sel {
+    background: var(--neutral-fill-secondary-rest, #eef1f8);
+    font-weight: 600;
+}
+
+.k-scenario-caption {
+    font-size: 0.85rem;
+    color: var(--neutral-foreground-rest, #444);
+}
+
+.k-toolbar {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.k-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.k-inputs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1rem;
+}
+
+.k-hint {
+    color: var(--neutral-foreground-hint);
+    font-size: 0.85rem;
+    margin-top: 0.6rem;
+}
+
+.k-note {
+    color: var(--neutral-foreground-hint);
+    margin: 0 0 0.75rem;
+    max-width: 80ch;
+}
+
+.k-empty {
+    padding: 0.5rem;
+    color: var(--neutral-foreground-hint);
+}
+
+.k-msft {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 1rem;
+}
+
+.k-msft-label {
+    font-weight: 600;
+}
+
+.k-msft-avg {
+    font-variant-numeric: tabular-nums;
+}
+
+.k-msft .k-hint {
+    margin-top: 0;
+}
+
+.k-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2rem;
+    align-items: flex-end;
+}
+
+.k-summary-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.k-summary-label {
+    font-weight: 600;
+    color: var(--neutral-foreground-hint);
+}
+
+.k-summary-total {
+    font-size: 1.5rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.k-summary-item .k-hint {
+    margin-top: 0;
+}
+
+.k-grid-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin: 1.25rem 0 0.5rem;
+}
+
+.k-scenario {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+}
+
+.k-select {
+    padding: 0.3rem 0.5rem;
+    border-radius: 4px;
+    border: 1px solid var(--neutral-stroke-rest, #c0c0c0);
+    background: var(--neutral-fill-input-rest, #fff);
+    color: inherit;
+}
+
+.k-side {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: stretch;
+}
+
+.k-scenario-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    align-items: center;
+}
+
+.k-combined th[colspan] {
+    text-align: center;
+    background: var(--neutral-fill-secondary-rest, #f3f4f6);
+}
+
+/* Column-group shading: Starting=blue, Withdrawal=amber, Ending=green. */
+.k-combined thead tr:first-child th:nth-child(2) { background: #c9d6ee; color: #1f2933; }
+.k-combined thead tr:first-child th:nth-child(3) { background: #efddbb; color: #1f2933; }
+.k-combined thead tr:first-child th:nth-child(4) { background: #cbe3ce; color: #1f2933; }
+
+.k-combined thead tr:nth-child(2) th:nth-child(n+2):nth-child(-n+4),
+.k-combined tbody td:nth-child(n+2):nth-child(-n+4) { background: #eef3fb; color: #1f2933; }
+
+.k-combined thead tr:nth-child(2) th:nth-child(n+5):nth-child(-n+7),
+.k-combined tbody td:nth-child(n+5):nth-child(-n+7) { background: #fcf5e9; color: #1f2933; }
+
+.k-combined thead tr:nth-child(2) th:nth-child(n+8):nth-child(-n+10),
+.k-combined tbody td:nth-child(n+8):nth-child(-n+10) { background: #edf6ef; color: #1f2933; }
+
+/* Slightly darker tint on alternate rows so rows stay readable within each group. */
+.k-combined tbody tr:nth-child(even) td:nth-child(n+2):nth-child(-n+4) { background: #e1e9f6; }
+.k-combined tbody tr:nth-child(even) td:nth-child(n+5):nth-child(-n+7) { background: #f6e9d2; }
+.k-combined tbody tr:nth-child(even) td:nth-child(n+8):nth-child(-n+10) { background: #deeee1; }
+
+.k-combined th.k-grp,
+.k-combined td.k-grp {
+    border-left: 2px solid var(--neutral-stroke-divider, #cfd3dd);
+}
+
+.k-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.k-table th,
+.k-table td {
+    padding: 0.4rem 0.75rem;
+    text-align: left;
+    border-bottom: 1px solid var(--neutral-stroke-divider, #e0e0e0);
+}
+
+.k-table th.num,
+.k-table td.num {
+    text-align: right;
+}
+
+.k-strong {
+    font-weight: 700;
+}
+
+.k-gain {
+    color: var(--success, #2e7d32);
+}
+
+.k-loss {
+    color: var(--error, #c62828);
+}

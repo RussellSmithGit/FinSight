@@ -1,0 +1,88 @@
+.ss-page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+}
+
+.ss-toolbar {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.ss-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.ss-inputs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1rem;
+}
+
+.ss-hint {
+    color: var(--neutral-foreground-hint);
+    font-size: 0.85rem;
+}
+
+.ss-note {
+    color: var(--neutral-foreground-hint);
+    margin: 0 0 0.75rem;
+    max-width: 70ch;
+}
+
+.ss-remaining {
+    margin: 0 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--neutral-fill-secondary-rest, #f3f4f6);
+    border-radius: 4px;
+    font-variant-numeric: tabular-nums;
+}
+
+.ss-empty {
+    padding: 0.5rem;
+    color: var(--neutral-foreground-hint);
+}
+
+.ss-total {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.ss-total-amt {
+    font-size: 2rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.ss-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.ss-table th,
+.ss-table td {
+    padding: 0.4rem 0.75rem;
+    text-align: left;
+    border-bottom: 1px solid var(--neutral-stroke-divider, #e0e0e0);
+}
+
+.ss-table th.num,
+.ss-table td.num {
+    text-align: right;
+}
+
+.ss-strong {
+    font-weight: 700;
+}
+
+.ss-save {
+    color: var(--success, #2e7d32);
+}

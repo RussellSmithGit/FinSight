@@ -1,0 +1,144 @@
+/* ===================================================================
+   Theme palettes. Fluent UI applies its design tokens to Fluent
+   components via JS (not as global CSS vars), so the custom shell
+   chrome is themed with our own CSS variables defined per theme class.
+   FluentDesignTheme (mode + accent) still themes the Fluent components.
+
+   Brand ramps used by the FinSight theme:
+     Primary:      #FFC5A7 #D6A389 #BD8569 #996C55 #9E6040
+     Secondary #1: #8899C5 #626E90 #4D5A7F #3E4967 #32416B
+     Secondary #2: #CFF19D #A8C57E #8EAD60 #738C4E #6E913B
+   =================================================================== */
+.finsight-shell {
+    /* Defaults (overridden by the theme-* classes below). */
+    --app-bg: #ffffff;
+    --app-text: #242424;
+    --app-header-bg: #fafafa;
+    --app-header-border: #e0e0e0;
+    --app-brand: #242424;
+    --app-brand-sub: #717171;
+    --app-icon: #242424;
+
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: var(--app-bg);
+    color: var(--app-text);
+}
+
+.theme-finsight {
+    --app-bg: #fbf3ee;
+    --app-text: #3a2a20;
+    --app-header-bg: linear-gradient(90deg, #3E4967 0%, #4D5A7F 100%);
+    --app-header-border: #32416B;
+    --app-brand: #FFC5A7;
+    --app-brand-sub: #CFF19D;
+    --app-icon: #FFC5A7;
+}
+
+.theme-light {
+    --app-bg: #ffffff;
+    --app-text: #242424;
+    --app-header-bg: #f3f3f3;
+    --app-header-border: #e0e0e0;
+    --app-brand: #0f6cbd;
+    --app-brand-sub: #717171;
+    --app-icon: #242424;
+}
+
+.theme-dark {
+    --app-bg: #1b1a19;
+    --app-text: #f3f2f1;
+    --app-header-bg: #2b2b2b;
+    --app-header-border: #3d3d3d;
+    --app-brand: #4cc2ff;
+    --app-brand-sub: #c8c6c4;
+    --app-icon: #f3f2f1;
+}
+
+.theme-forest {
+    --app-bg: #eef4ea;
+    --app-text: #1c2b1c;
+    --app-header-bg: linear-gradient(90deg, #3E4967 0%, #6E913B 100%);
+    --app-header-border: #6E913B;
+    --app-brand: #CFF19D;
+    --app-brand-sub: #e7f4d4;
+    --app-icon: #CFF19D;
+}
+
+.finsight-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0 1rem;
+    height: 56px;
+    border-bottom: 1px solid var(--app-header-border);
+    background: var(--app-header-bg);
+}
+
+.finsight-logo {
+    height: 32px;
+    width: auto;
+    object-fit: contain;
+}
+
+.finsight-brand {
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: var(--app-brand);
+}
+
+.finsight-brand-sub {
+    font-size: 0.8rem;
+    color: var(--app-brand-sub);
+}
+
+.finsight-header ::deep svg {
+    fill: var(--app-icon);
+}
+
+.finsight-avatar {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+}
+
+.finsight-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+
+.finsight-content {
+    flex: 1;
+    padding: 1.5rem;
+    overflow: auto;
+}
+
+.finsight-profile-pop {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.9rem;
+}
+
+#blazor-error-ui {
+    color-scheme: light only;
+    background: lightyellow;
+    bottom: 0;
+    box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
+    box-sizing: border-box;
+    display: none;
+    left: 0;
+    padding: 0.6rem 1.25rem 0.7rem 1.25rem;
+    position: fixed;
+    width: 100%;
+    z-index: 1001;
+}
+
+#blazor-error-ui .dismiss {
+    cursor: pointer;
+    position: absolute;
+    right: 0.75rem;
+    top: 0.5rem;
+}

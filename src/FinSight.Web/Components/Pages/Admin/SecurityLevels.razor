@@ -1,0 +1,200 @@
+@page "/admin/security"
+@attribute [Authorize(Roles = "Administrator")]
+@inject ISecurityRepository Security
+
+<PageTitle>Security Admin · FinSight</PageTitle>
+
+<h1>Security Levels &amp; Page Access</h1>
+
+@if (_levels is null)
+{
+    <Splash Message="Loading security levels..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="24" VerticalAlignment="VerticalAlignment.Top">
+        <div style="min-width:260px;">
+            <FluentLabel Typo="Typography.H5">Security levels</FluentLabel>
+            <FluentDataGrid Items="_levels.AsQueryable()" TGridItem="SecurityLevel" Loading="_levelsLoading" Style="margin-top:0.5rem;">
+                <LoadingContent>
+                    <GridWait />
+                </LoadingContent>
+                <ChildContent>
+                <PropertyColumn Property="@(l => l.Name)" Title="Name" />
+                <PropertyColumn Property="@(l => l.Rank)" Title="Rank" />
+                <TemplateColumn Title="">
+                    <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => SelectLevel(context))">
+                        Configure
+                    </FluentButton>
+                </TemplateColumn>
+                </ChildContent>
+            </FluentDataGrid>
+
+            <FluentDivider Style="margin:1rem 0;" />
+            <FluentLabel Typo="Typography.H6">Add / edit level</FluentLabel>
+            <div class="admin-field"><FluentTextField @bind-Value="_editLevel.Name" Label="Name" /></div>
+            <div class="admin-field"><FluentTextField @bind-Value="_editLevel.Description" Label="Description" /></div>
+            <div class="admin-field"><FluentNumberField @bind-Value="_editLevel.Rank" Label="Rank" /></div>
+            <FluentButton Appearance="Appearance.Accent" OnClick="SaveLevelAsync" Style="margin-top:0.5rem;">
+                Save level
+            </FluentButton>
+        </div>
+
+        <div style="flex:1;">
+            @if (_selected is null)
+            {
+                <FluentLabel Typo="Typography.Body">Select a security level to configure page visibility.</FluentLabel>
+            }
+            else
+            {
+                <FluentLabel Typo="Typography.H5">Page access for "@_selected.Name"</FluentLabel>
+                <div class="admin-pages">
+                    @foreach (var pageItem in PageKeys.DisplayNames)
+                    {
+                        var key = pageItem.Key;
+                        <div class="admin-page-row">
+                            <FluentCheckbox Value="@IsAllowed(key)"
+                                            ValueChanged="@((bool v) => SetPageAsync(key, v))"
+                                            Label="@pageItem.Value" />
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </FluentStack>
+
+    <FluentDivider Style="margin:1.5rem 0;" />
+
+    <FluentLabel Typo="Typography.H5">Assign security levels to users</FluentLabel>
+    <FluentLabel Typo="Typography.Body" Style="margin-bottom:0.5rem;">
+        A user may hold multiple security levels. Their visible pages are the union of
+        the pages allowed by any assigned level (applied at next sign-in).
+    </FluentLabel>
+
+    @if (_users is null)
+    {
+        <Splash Message="Loading users..." />
+    }
+    else
+    {
+        <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="24" VerticalAlignment="VerticalAlignment.Top">
+            <div style="min-width:260px;">
+                <FluentSelect TOption="string" Label="User" @bind-Value="_selectedUserKey"
+                              @bind-Value:after="LoadUserLevelsAsync" Width="240px">
+                    <FluentOption Value="">— Select a user —</FluentOption>
+                    @foreach (var u in _users)
+                    {
+                        <FluentOption Value="@u.UserId.ToString()">@u.FullName (@u.UserName)</FluentOption>
+                    }
+                </FluentSelect>
+            </div>
+
+            <div style="flex:1;">
+                @if (SelectedUserId is null)
+                {
+                    <FluentLabel Typo="Typography.Body">Select a user to manage their security levels.</FluentLabel>
+                }
+                else if (_levels is not null)
+                {
+                    <div class="admin-pages">
+                        @foreach (var level in _levels)
+                        {
+                            var levelId = level.SecurityLevelId;
+                            <div class="admin-page-row">
+                                <FluentCheckbox Value="@_userLevelIds.Contains(levelId)"
+                                                ValueChanged="@((bool v) => SetUserLevelAsync(levelId, v))"
+                                                Label="@($"{level.Name} (rank {level.Rank})")" />
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </FluentStack>
+    }
+}
+
+@code {
+    private List<SecurityLevel>? _levels;
+    private bool _levelsLoading;
+    private SecurityLevel? _selected;
+    private List<PagePermission> _permissions = new();
+    private SecurityLevel _editLevel = new();
+
+    private List<AppUser>? _users;
+    private string _selectedUserKey = "";
+    private HashSet<int> _userLevelIds = new();
+
+    private int? SelectedUserId => int.TryParse(_selectedUserKey, out var id) ? id : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadLevelsAsync();
+        _users = (await Security.GetAllUsersAsync()).ToList();
+    }
+
+    private async Task LoadLevelsAsync()
+    {
+        _levelsLoading = true;
+        StateHasChanged();
+        try
+        {
+            _levels = (await Security.GetSecurityLevelsAsync()).ToList();
+        }
+        finally
+        {
+            _levelsLoading = false;
+        }
+    }
+
+    private async Task SelectLevel(SecurityLevel level)
+    {
+        _selected = level;
+        _permissions = (await Security.GetPagePermissionsAsync(level.SecurityLevelId)).ToList();
+    }
+
+    private bool IsAllowed(string pageKey) =>
+        _permissions.FirstOrDefault(p => p.PageKey == pageKey)?.CanView ?? false;
+
+    private async Task SetPageAsync(string pageKey, bool canView)
+    {
+        if (_selected is null) return;
+        await Security.SetPagePermissionAsync(_selected.SecurityLevelId, pageKey, canView);
+        _permissions = (await Security.GetPagePermissionsAsync(_selected.SecurityLevelId)).ToList();
+    }
+
+    private async Task SaveLevelAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_editLevel.Name)) return;
+        await Security.UpsertSecurityLevelAsync(_editLevel);
+        _editLevel = new();
+        await LoadLevelsAsync();
+    }
+
+    private async Task LoadUserLevelsAsync()
+    {
+        if (SelectedUserId is int userId)
+        {
+            _userLevelIds = (await Security.GetUserSecurityLevelIdsAsync(userId)).ToHashSet();
+        }
+        else
+        {
+            _userLevelIds = new();
+        }
+    }
+
+    private async Task SetUserLevelAsync(int securityLevelId, bool assigned)
+    {
+        if (SelectedUserId is not int userId) return;
+
+        if (assigned)
+        {
+            await Security.AddUserSecurityLevelAsync(userId, securityLevelId);
+            _userLevelIds.Add(securityLevelId);
+        }
+        else
+        {
+            await Security.RemoveUserSecurityLevelAsync(userId, securityLevelId);
+            _userLevelIds.Remove(securityLevelId);
+        }
+    }
+}

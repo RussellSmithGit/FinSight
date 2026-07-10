@@ -1,0 +1,24 @@
+@namespace FinSight.Web.Components.Shared
+
+<div class="credit-pie">
+    @if (Slices.Count == 0)
+    {
+        <div class="credit-pie-empty">No credit activity.</div>
+    }
+    else
+    {
+        <svg class="credit-pie-svg" viewBox="-1.05 -1.05 2.1 2.1" role="img" aria-label="@AriaLabel">
+            @foreach (var s in Slices)
+            {
+                <path d="@s.Path" fill="@s.Color">
+                    <title>@s.Label — @s.Value.ToString("C0") (@s.Fraction.ToString("P1"))</title>
+                </path>
+            }
+        </svg>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<CreditPieSlice> Slices { get; set; } = Array.Empty<CreditPieSlice>();
+    [Parameter] public string AriaLabel { get; set; } = "Credit breakdown";
+}

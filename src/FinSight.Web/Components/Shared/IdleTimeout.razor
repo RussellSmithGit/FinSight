@@ -1,0 +1,81 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@inject IdleTimeoutOptions Options
+
+@if (_showWarning)
+{
+    <FluentDialog @ref="_dialog" Modal="true" TrapFocus="true" aria-label="Session timeout warning">
+        <FluentDialogHeader>
+            <FluentLabel Typo="Typography.PaneHeader">Are you still there?</FluentLabel>
+        </FluentDialogHeader>
+        <FluentDialogBody>
+            <FluentLabel>
+                You will be signed out in about @Options.WarningMinutes minute(s) due to inactivity.
+            </FluentLabel>
+        </FluentDialogBody>
+        <FluentDialogFooter>
+            <FluentButton Appearance="Appearance.Accent" OnClick="StaySignedIn">Stay signed in</FluentButton>
+            <FluentButton Appearance="Appearance.Neutral" OnClick="LogoutNow">Sign out</FluentButton>
+        </FluentDialogFooter>
+    </FluentDialog>
+}
+
+@code {
+    private IJSObjectReference? _module;
+    private DotNetObjectReference<IdleTimeout>? _selfRef;
+    private FluentDialog? _dialog;
+    private bool _showWarning;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/idle.js");
+            _selfRef = DotNetObjectReference.Create(this);
+            var timeoutMs = Options.TimeoutMinutes * 60_000;
+            var warningMs = Options.WarningMinutes * 60_000;
+            await _module.InvokeVoidAsync("start", _selfRef, timeoutMs, warningMs);
+        }
+    }
+
+    [JSInvokable]
+    public void OnWarn()
+    {
+        _showWarning = true;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnTimeout() => LogoutNow();
+
+    private async Task StaySignedIn()
+    {
+        _showWarning = false;
+        if (_module is not null)
+        {
+            await _module.InvokeVoidAsync("reset");
+        }
+        // Touch the server to refresh the sliding auth cookie.
+        await JS.InvokeVoidAsync("fetch", "/auth/ping");
+    }
+
+    private void LogoutNow()
+    {
+        Navigation.NavigateTo("/auth/logout", forceLoad: true);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_module is not null)
+            {
+                await _module.InvokeVoidAsync("stop");
+                await _module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException) { }
+        _selfRef?.Dispose();
+    }
+}

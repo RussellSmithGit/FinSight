@@ -1,0 +1,668 @@
+@page "/assets"
+@attribute [Authorize]
+@inject IAssetRepository AssetRepo
+@inject AuthenticationStateProvider AuthState
+@inject IToastService ToastService
+@using FinSight.Core.Models
+@using FinSight.Web.Services
+@using System.Globalization
+
+<PageTitle>Assets · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.Assets">
+<div class="asset-page-head">
+    <h1>Assets</h1>
+    @if (_userId != 0)
+    {
+        <FluentButton Appearance="Appearance.Accent" OnClick="OpenAddDialog"
+                      IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Add())">Add asset</FluentButton>
+    }
+</div>
+
+@if (_userId == 0)
+{
+    <Splash Message="Loading..." />
+}
+else
+{
+    @if (_assets.Count > 0)
+    {
+        var slices = BuildTypeSummary();
+        <FluentCard Class="asset-summary-card" Style="margin-bottom:24px;">
+            <FluentLabel Typo="Typography.H5">Assets by type</FluentLabel>
+            <div class="asset-pie-wrap">
+                <svg class="asset-pie" viewBox="-1.05 -1.05 2.1 2.1" role="img" aria-label="Assets by type">
+                    @foreach (var s in slices)
+                    {
+                        <path d="@s.Path" fill="@s.Color"></path>
+                    }
+                </svg>
+                <div class="asset-legend">
+                    @foreach (var s in slices)
+                    {
+                        <div class="asset-legend-item">
+                            <span class="asset-swatch" style="background:@s.Color"></span>
+                            <span class="asset-legend-label">@s.Label</span>
+                            <span class="asset-legend-amt">@s.Value.ToString("C2")</span>
+                            <span class="asset-legend-val">@s.Percent.ToString("P1")</span>
+                        </div>
+                    }
+                </div>
+            </div>
+        </FluentCard>
+    }
+
+    <FluentCard Class="asset-summary-card" Style="margin-bottom:24px;">
+        <FluentLabel Typo="Typography.H5">Stock valuation</FluentLabel>
+        <FluentLabel Typo="Typography.Body" Style="margin:0.25rem 0 0.75rem;color:var(--neutral-foreground-hint);">
+            Set the global price per share used by stock assets.
+        </FluentLabel>
+        <div class="asset-stock-valuation">
+            <div class="asset-stock-field">
+                <FluentNumberField TValue="decimal?" @bind-Value="_globalSharePrice" Label="$ per share" Style="width:120px;" />
+            </div>
+            <div class="asset-stock-field">
+                <FluentDatePicker @bind-Value="_globalSharePriceAsOf" Label="Price as of" Style="width:140px;" />
+            </div>
+            <FluentButton Appearance="Appearance.Accent" OnClick="ApplyGlobalSharePriceAsync">Apply to stock assets</FluentButton>
+        </div>
+    </FluentCard>
+
+    <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="24" VerticalAlignment="VerticalAlignment.Top">
+        <FluentCard Class="asset-list-card">
+            <FluentLabel Typo="Typography.H5">Your assets</FluentLabel>
+            @if (_assets.Count == 0)
+            {
+                <FluentLabel Typo="Typography.Body" Style="margin-top:0.5rem;">No assets yet. Use the “Add asset” button to create one.</FluentLabel>
+            }
+            else
+            {
+                var groups = FilteredGroupedAssets();
+                <div class="asset-filter-bar">
+                    <FluentSearch @bind-Value="_filterText" @bind-Value:after="OnFilterChanged"
+                                  Placeholder="Filter by name or description…" Label="Search" Style="min-width:260px;" />
+                    <FluentSelect TOption="string" Label="Type"
+                                  Value="@_filterTypeKey"
+                                  ValueChanged="@((string? v) => OnFilterTypeChanged(v))"
+                                  Width="200px" Height="320px">
+                        <FluentOption Value="">All types</FluentOption>
+                        @foreach (var t in _types)
+                        {
+                            <FluentOption Value="@t.AssetTypeId.ToString()">@t.Name</FluentOption>
+                        }
+                    </FluentSelect>
+                </div>
+                @if (groups.Count == 0)
+                {
+                    <FluentLabel Typo="Typography.Body" Style="margin-top:0.5rem;">No assets match the current filter.</FluentLabel>
+                }
+                else
+                {
+                    <div class="asset-grid">
+                        @foreach (var g in groups)
+                        {
+                            <div class="asset-type-group">
+                                <div class="asset-type-group-head">
+                                    <span class="asset-type-group-name">@g.TypeName</span>
+                                    <span class="asset-type-group-meta">@(g.Assets.Count == 1 ? "1 asset" : $"{g.Assets.Count} assets") · @g.Assets.Sum(a => a.CurrentValue).ToString("C2")</span>
+                                </div>
+                                <FluentDataGrid Items="g.Assets.AsQueryable()" TGridItem="Asset"
+                                                Loading="_loading" Style="margin-top:0.25rem;">
+                                    <LoadingContent>
+                                        <GridWait />
+                                    </LoadingContent>
+                                    <ChildContent>
+                                        <TemplateColumn Title="Actions" Width="110px">
+                                            <FluentButton Appearance="Appearance.Stealth" Title="Edit asset"
+                                                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Edit())"
+                                                          OnClick="@(() => Edit(context))" />
+                                            <FluentButton Appearance="Appearance.Stealth" Title="Delete asset"
+                                                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Delete())"
+                                                          OnClick="@(() => DeleteAsync(context))" />
+                                        </TemplateColumn>
+                                        <PropertyColumn Property="@(a => a.Name)" Title="Name" Sortable="true" />
+                                        <PropertyColumn Property="@(a => a.Description)" Title="Description" />
+                                        <TemplateColumn Title="Liquidity" Width="110px" Sortable="true" SortBy="_liquidSort">
+                                            @context.LiquidityLabel
+                                        </TemplateColumn>
+                                        <TemplateColumn Title="Amount" Width="150px">
+                                            @DisplayAmount(context)
+                                        </TemplateColumn>
+                                        <TemplateColumn Title="Value" Align="Align.End" Width="130px" Sortable="true" SortBy="_valueSort">
+                                            @context.CurrentValue.ToString("C2")
+                                        </TemplateColumn>
+                                        <TemplateColumn Title="As of" Width="120px" Sortable="true" SortBy="_asOfSort">
+                                            @DisplayAsOf(context)
+                                        </TemplateColumn>
+                                    </ChildContent>
+                                </FluentDataGrid>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </FluentCard>
+
+    </FluentStack>
+
+    @if (_showEditDialog)
+    {
+        <FluentDialog Modal="true" TrapFocus="true" aria-label="@(_edit.AssetId == 0 ? "Add asset" : "Edit asset")">
+            <FluentDialogHeader>
+                <FluentLabel Typo="Typography.PaneHeader">@(_edit.AssetId == 0 ? "Add asset" : "Edit asset")</FluentLabel>
+            </FluentDialogHeader>
+            <FluentDialogBody>
+            <div class="asset-field"><FluentTextField @bind-Value="_edit.Name" Label="Name" Style="width:100%;" /></div>
+            <div class="asset-field"><FluentTextArea @bind-Value="_edit.Description" Label="Description (optional)" Style="width:100%;" Rows="2" /></div>
+            <div class="asset-field">
+                <FluentSelect TOption="string" Label="Asset type"
+                              Value="@EditTypeKey"
+                              ValueChanged="@((string? v) => OnTypeSelected(v))"
+                              Width="100%" Height="320px">
+                    <FluentOption Value="">— None —</FluentOption>
+                    <FluentOption Value="@NewTypeKey">＋ New asset type…</FluentOption>
+                    @foreach (var t in _types)
+                    {
+                        <FluentOption Value="@t.AssetTypeId.ToString()">@t.Name</FluentOption>
+                    }
+                </FluentSelect>
+                @if (_addingType)
+                {
+                    <div class="asset-new-type">
+                        <FluentTextField @bind-Value="_newTypeName" Placeholder="New type name" Style="flex:1;" />
+                        <FluentCheckbox @bind-Value="_newTypeLiquid" Label="Liquid by default" />
+                        <FluentButton Appearance="Appearance.Accent" OnClick="CreateTypeAsync">Create</FluentButton>
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="CancelAddType">Cancel</FluentButton>
+                    </div>
+                }
+            </div>
+            <div class="asset-field">
+                <FluentSelect TOption="string" Label="Liquidity"
+                              Value="@(((byte)_edit.LiquidityKind).ToString(CultureInfo.InvariantCulture))"
+                              ValueChanged="@((string? v) => OnLiquidityKindChanged(v))"
+                              Width="100%">
+                    <FluentOption Value="1">Liquid</FluentOption>
+                    <FluentOption Value="2">Semi-liquid</FluentOption>
+                    <FluentOption Value="3">Real Property</FluentOption>
+                    <FluentOption Value="4">Household Goods</FluentOption>
+                </FluentSelect>
+            </div>
+            <div class="asset-field">
+                <FluentSelect TOption="string" Label="Amount type"
+                              Value="@(((byte)_edit.ValueKind).ToString(CultureInfo.InvariantCulture))"
+                              ValueChanged="@((string? v) => OnValueKindChanged(v))"
+                              Width="100%">
+                    <FluentOption Value="1">Dollar amount</FluentOption>
+                    <FluentOption Value="2">Shares of stock</FluentOption>
+                </FluentSelect>
+            </div>
+            @if (_edit.ValueKind == AssetValueKind.Dollar)
+            {
+                <div class="asset-field">
+                    <FluentNumberField @bind-Value="_edit.Value" Label="Dollar value" Style="width:100%;" />
+                </div>
+                <div class="asset-field">
+                    <FluentDatePicker @bind-Value="_edit.ValueAsOf" Label="Value as of" Style="width:100%;" />
+                </div>
+            }
+            else
+            {
+                <div class="asset-field asset-share-row">
+                    <div class="asset-share-field">
+                        <FluentNumberField TValue="decimal?" @bind-Value="_edit.SharePrice" Label="$ per share" Style="width:140px;" />
+                    </div>
+                    <div class="asset-share-field">
+                        <FluentDatePicker @bind-Value="_edit.SharePriceAsOf" Label="Price as of" Style="width:150px;" />
+                    </div>
+                </div>
+                <div class="asset-field">
+                    <FluentCheckbox @bind-Value="_edit.IsUnvestedStock" Label="Unvested stock grant" />
+                </div>
+                @if (!_edit.IsUnvestedStock)
+                {
+                    <div class="asset-field">
+                        <FluentNumberField TValue="decimal?" @bind-Value="_edit.ShareQuantity" Label="Total shares" Style="width:100%;" />
+                    </div>
+                }
+                else
+                {
+                    <div class="asset-field">
+                        <FluentNumberField TValue="decimal?" @bind-Value="_edit.TotalGrantedShares" Label="Total shares granted" Style="width:100%;" />
+                    </div>
+                    <div class="asset-field">
+                        <FluentNumberField TValue="decimal?" @bind-Value="_edit.TotalUnvestedShares" Label="Total unvested shares" Style="width:100%;" />
+                    </div>
+                    <div class="asset-field">
+                        <FluentDatePicker @bind-Value="_edit.GrantDate" Label="Grant date" Style="width:100%;" />
+                    </div>
+                    <div class="asset-field">
+                        <FluentDatePicker @bind-Value="_edit.ExpectedDivorceDate" Label="Expected divorce date" Style="width:100%;" />
+                    </div>
+                    <div class="asset-calc-note">
+                        Vesting ends: @(_edit.CalculatedVestingEndDate?.ToString("yyyy-MM-dd", CultureInfo.CurrentCulture) ?? "enter grant date")
+                        <br />
+                        Marital shares: @_edit.CalculateMaritalShareQuantity().ToString("N2")
+                        · Value: @_edit.CurrentValue.ToString("C2")
+                    </div>
+                }
+            }
+            </FluentDialogBody>
+            <FluentDialogFooter>
+                <FluentButton Appearance="Appearance.Accent" OnClick="SaveAsync">Save</FluentButton>
+                <FluentButton Appearance="Appearance.Neutral" OnClick="CloseEditDialog">Cancel</FluentButton>
+            </FluentDialogFooter>
+        </FluentDialog>
+    }
+}
+</RequirePage>
+
+@code {
+    private const string NewTypeKey = "__new__";
+
+    private int _userId;
+    private bool _loading;
+    private List<Asset> _assets = new();
+    private List<AssetType> _types = new();
+    private Asset _edit = new() { IsLiquid = true, ValueAsOf = DateTime.Today };
+
+    private string _filterText = string.Empty;
+    private string _filterTypeKey = string.Empty;
+
+    private bool _addingType;
+    private bool _showEditDialog;
+    private string _newTypeName = string.Empty;
+    private bool _newTypeLiquid = true;
+    private decimal? _globalSharePrice;
+    private DateTime? _globalSharePriceAsOf = DateTime.Today;
+
+    private GridSort<Asset> _liquidSort = GridSort<Asset>.ByAscending(a => a.LiquidityKind);
+    private GridSort<Asset> _valueSort = GridSort<Asset>.ByAscending(a => a.CurrentValue);
+    private GridSort<Asset> _asOfSort = GridSort<Asset>.ByAscending(a => a.ValueKind == AssetValueKind.Shares ? a.SharePriceAsOf : a.ValueAsOf);
+
+    private string EditTypeKey => _addingType ? NewTypeKey : (_edit.AssetTypeId?.ToString() ?? "");
+
+    private sealed record AssetTypeGroup(string TypeName, List<Asset> Assets);
+
+    private void OnFilterChanged() => StateHasChanged();
+
+    private void OnFilterTypeChanged(string? value)
+    {
+        _filterTypeKey = value ?? string.Empty;
+    }
+
+    private List<AssetTypeGroup> FilteredGroupedAssets()
+    {
+        IEnumerable<Asset> query = _assets;
+
+        if (!string.IsNullOrWhiteSpace(_filterTypeKey) && int.TryParse(_filterTypeKey, out var typeId))
+        {
+            query = query.Where(a => a.AssetTypeId == typeId);
+        }
+
+        var text = _filterText?.Trim();
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            query = query.Where(a => MatchesWildcard(a.Name, text) || MatchesWildcard(a.Description, text));
+        }
+
+        return query
+            .GroupBy(a => a.AssetTypeName)
+            .OrderBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase)
+            .Select(g => new AssetTypeGroup(
+                string.IsNullOrWhiteSpace(g.Key) ? "Uncategorized" : g.Key,
+                g.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList()))
+            .ToList();
+    }
+
+    private static bool MatchesWildcard(string? value, string pattern)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        if (!pattern.Contains('*') && !pattern.Contains('?'))
+        {
+            return value.Contains(pattern, StringComparison.CurrentCultureIgnoreCase);
+        }
+
+        var regex = "^" + System.Text.RegularExpressions.Regex.Escape(pattern)
+            .Replace("\\*", ".*")
+            .Replace("\\?", ".") + "$";
+        return System.Text.RegularExpressions.Regex.IsMatch(value, regex,
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (int.TryParse(idClaim, out var id))
+        {
+            _userId = id;
+            await AssetRepo.EnsureDefaultTypesAsync(_userId);
+            _types = (await AssetRepo.GetTypesByOwnerAsync(_userId)).ToList();
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+        try
+        {
+            _assets = (await AssetRepo.GetByOwnerAsync(_userId)).ToList();
+            var firstStock = _assets.FirstOrDefault(a => a.IsShareBased && a.SharePrice is not null);
+            if (firstStock is not null && _globalSharePrice is null)
+            {
+                _globalSharePrice = firstStock.SharePrice;
+                _globalSharePriceAsOf = firstStock.SharePriceAsOf ?? DateTime.Today;
+            }
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void OnTypeSelected(string? value)
+    {
+        if (value == NewTypeKey)
+        {
+            _addingType = true;
+            return;
+        }
+        _addingType = false;
+        if (int.TryParse(value, out var id))
+        {
+            _edit.AssetTypeId = id;
+            var t = _types.FirstOrDefault(x => x.AssetTypeId == id);
+            if (t is not null && _edit.AssetId == 0)
+            {
+                _edit.LiquidityKind = SuggestedLiquidityForType(t);
+                _edit.IsLiquid = IsLiquidKind(_edit.LiquidityKind);
+            }
+        }
+        else
+        {
+            _edit.AssetTypeId = null;
+        }
+    }
+
+    private void OnLiquidityKindChanged(string? value)
+    {
+        _edit.LiquidityKind = value switch
+        {
+            "2" => AssetLiquidityKind.SemiLiquid,
+            "3" => AssetLiquidityKind.RealProperty,
+            "4" => AssetLiquidityKind.HouseholdGoods,
+            _ => AssetLiquidityKind.Liquid
+        };
+        _edit.IsLiquid = IsLiquidKind(_edit.LiquidityKind);
+    }
+
+    private static bool IsLiquidKind(AssetLiquidityKind kind) =>
+        kind is not (AssetLiquidityKind.RealProperty or AssetLiquidityKind.HouseholdGoods);
+
+    private void OnValueKindChanged(string? value)
+    {
+        _edit.ValueKind = value == "2" ? AssetValueKind.Shares : AssetValueKind.Dollar;
+        if (_edit.ValueKind == AssetValueKind.Shares)
+        {
+            _edit.LiquidityKind = AssetLiquidityKind.SemiLiquid;
+            _edit.IsLiquid = true;
+            _edit.SharePrice ??= _globalSharePrice;
+            _edit.SharePriceAsOf ??= _globalSharePriceAsOf ?? _edit.ValueAsOf ?? DateTime.Today;
+        }
+        else
+        {
+            _edit.IsUnvestedStock = false;
+        }
+    }
+
+    private async Task ApplyGlobalSharePriceAsync()
+    {
+        if (_globalSharePrice is null || _globalSharePrice < 0m)
+        {
+            ToastService.ShowError("Enter a valid price per share.");
+            return;
+        }
+
+        foreach (var asset in _assets.Where(a => a.IsShareBased))
+        {
+            asset.SharePrice = _globalSharePrice;
+            asset.SharePriceAsOf = _globalSharePriceAsOf;
+            asset.Value = asset.CurrentValue;
+            asset.ValueAsOf = _globalSharePriceAsOf;
+            await AssetRepo.UpsertAsync(asset);
+        }
+
+        if (_edit.ValueKind == AssetValueKind.Shares)
+        {
+            _edit.SharePrice = _globalSharePrice;
+            _edit.SharePriceAsOf = _globalSharePriceAsOf;
+        }
+
+        ToastService.ShowSuccess("Stock valuation updated.");
+        await LoadAsync();
+    }
+
+    private async Task CreateTypeAsync()
+    {
+        var name = _newTypeName.Trim();
+        if (name.Length == 0)
+        {
+            ToastService.ShowError("Enter a type name.");
+            return;
+        }
+        var newId = await AssetRepo.UpsertTypeAsync(new AssetType
+        {
+            OwnerUserId = _userId,
+            Name = name,
+            IsLiquidDefault = _newTypeLiquid
+        });
+        _types = (await AssetRepo.GetTypesByOwnerAsync(_userId)).ToList();
+        _edit.AssetTypeId = newId;
+        if (_edit.AssetId == 0)
+        {
+            _edit.IsLiquid = _newTypeLiquid;
+        }
+        _addingType = false;
+        _newTypeName = string.Empty;
+        _newTypeLiquid = true;
+    }
+
+    private void CancelAddType()
+    {
+        _addingType = false;
+        _newTypeName = string.Empty;
+    }
+
+    private void OpenAddDialog()
+    {
+        ResetForm();
+        _showEditDialog = true;
+    }
+
+    private void CloseEditDialog()
+    {
+        _showEditDialog = false;
+        ResetForm();
+    }
+
+    private void Edit(Asset a)
+    {
+        _addingType = false;
+        _edit = new Asset
+        {
+            AssetId = a.AssetId,
+            OwnerUserId = a.OwnerUserId,
+            AssetTypeId = a.AssetTypeId,
+            Name = a.Name,
+            Description = a.Description,
+            IsLiquid = a.IsLiquid,
+            LiquidityKind = a.LiquidityKind,
+            ValueKind = a.ValueKind,
+            Value = a.Value,
+            ValueAsOf = a.ValueAsOf,
+            ShareQuantity = a.ShareQuantity,
+            SharePrice = a.SharePrice,
+            SharePriceAsOf = a.SharePriceAsOf,
+            IsUnvestedStock = a.IsUnvestedStock,
+            GrantDate = a.GrantDate,
+            ExpectedVestingDate = a.ExpectedVestingDate,
+            ExpectedDivorceDate = a.ExpectedDivorceDate,
+            TotalGrantedShares = a.TotalGrantedShares,
+            TotalUnvestedShares = a.TotalUnvestedShares
+        };
+        _showEditDialog = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_edit.Name))
+        {
+            ToastService.ShowError("Enter an asset name.");
+            return;
+        }
+        _edit.OwnerUserId = _userId;
+        NormalizeEditBeforeSave();
+        await AssetRepo.UpsertAsync(_edit);
+        ToastService.ShowSuccess(_edit.AssetId == 0 ? "Asset added." : "Asset updated.");
+        _showEditDialog = false;
+        ResetForm();
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(Asset a)
+    {
+        await AssetRepo.DeleteAsync(a.AssetId, _userId);
+        ToastService.ShowSuccess("Asset deleted.");
+        if (_edit.AssetId == a.AssetId)
+        {
+            ResetForm();
+        }
+        await LoadAsync();
+    }
+
+    private void ResetForm()
+    {
+        _edit = new Asset { IsLiquid = true, ValueAsOf = DateTime.Today };
+        _addingType = false;
+    }
+
+    private void NormalizeEditBeforeSave()
+    {
+        _edit.IsLiquid = IsLiquidKind(_edit.LiquidityKind);
+
+        if (_edit.ValueKind == AssetValueKind.Dollar)
+        {
+            _edit.ShareQuantity = null;
+            _edit.SharePrice = null;
+            _edit.SharePriceAsOf = null;
+            _edit.IsUnvestedStock = false;
+            _edit.GrantDate = null;
+            _edit.ExpectedVestingDate = null;
+            _edit.ExpectedDivorceDate = null;
+            _edit.TotalGrantedShares = null;
+            _edit.TotalUnvestedShares = null;
+            return;
+        }
+
+        _edit.Value = _edit.CurrentValue;
+        _edit.ValueAsOf = _edit.SharePriceAsOf;
+        if (_edit.IsUnvestedStock)
+        {
+            _edit.ExpectedVestingDate = _edit.CalculatedVestingEndDate;
+            _edit.ShareQuantity = null;
+        }
+        else
+        {
+            _edit.GrantDate = null;
+            _edit.ExpectedVestingDate = null;
+            _edit.ExpectedDivorceDate = null;
+            _edit.TotalGrantedShares = null;
+            _edit.TotalUnvestedShares = null;
+        }
+    }
+
+    private static AssetLiquidityKind SuggestedLiquidityForType(AssetType type)
+    {
+        if (type.Name.Contains("401k", StringComparison.OrdinalIgnoreCase) ||
+            type.Name.Contains("stock", StringComparison.OrdinalIgnoreCase))
+        {
+            return AssetLiquidityKind.SemiLiquid;
+        }
+
+        return type.IsLiquidDefault ? AssetLiquidityKind.Liquid : AssetLiquidityKind.RealProperty;
+    }
+
+    private static string DisplayAmount(Asset asset)
+    {
+        if (!asset.IsShareBased)
+        {
+            return asset.Value.ToString("C2");
+        }
+
+        var label = asset.IsUnvestedStock ? "marital shares" : "shares";
+        return $"{asset.DivisibleShareQuantity:N2} {label}";
+    }
+
+    private static string DisplayAsOf(Asset asset) =>
+        (asset.IsShareBased ? asset.SharePriceAsOf : asset.ValueAsOf)?.ToString("yyyy-MM-dd", CultureInfo.CurrentCulture) ?? "";
+
+    private record Slice(string Label, string Color, decimal Percent, decimal Value, string Path);
+
+    private static readonly string[] Palette =
+    {
+        "#3E4967", "#8EAD60", "#996C55", "#4D5A7F", "#BD8569",
+        "#6E913B", "#626E90", "#A8C57E", "#D6A389", "#32416B"
+    };
+
+    // Pie summarizing the total value of all assets, grouped by asset type.
+    private List<Slice> BuildTypeSummary()
+    {
+        var byType = _assets
+            .Select(a => (Type: a.AssetTypeName ?? "—", Value: a.CurrentValue))
+            .Where(x => x.Value > 0m)
+            .GroupBy(x => x.Type)
+            .Select(g => (Label: g.Key, Value: g.Sum(x => x.Value)))
+            .OrderByDescending(x => x.Value)
+            .ToList();
+
+        var total = byType.Sum(x => x.Value);
+        var slices = new List<Slice>();
+        if (total <= 0m)
+        {
+            return slices;
+        }
+
+        double angle = -Math.PI / 2;
+        var idx = 0;
+        foreach (var (label, value) in byType)
+        {
+            var color = Palette[idx % Palette.Length];
+            var fraction = (double)(value / total);
+            var end = angle + fraction * 2 * Math.PI;
+            slices.Add(new Slice(label, color, value / total, value, ArcPath(angle, end, fraction)));
+            angle = end;
+            idx++;
+        }
+        return slices;
+    }
+
+    private static string ArcPath(double start, double end, double fraction)
+    {
+        if (fraction >= 0.99999)
+        {
+            return "M 0 -1 A 1 1 0 1 1 0 1 A 1 1 0 1 1 0 -1 Z";
+        }
+        var x1 = Math.Cos(start).ToString(CultureInfo.InvariantCulture);
+        var y1 = Math.Sin(start).ToString(CultureInfo.InvariantCulture);
+        var x2 = Math.Cos(end).ToString(CultureInfo.InvariantCulture);
+        var y2 = Math.Sin(end).ToString(CultureInfo.InvariantCulture);
+        var largeArc = (end - start) > Math.PI ? 1 : 0;
+        return $"M 0 0 L {x1} {y1} A 1 1 0 {largeArc} 1 {x2} {y2} Z";
+    }
+}

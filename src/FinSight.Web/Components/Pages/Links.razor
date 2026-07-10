@@ -1,0 +1,321 @@
+@page "/links"
+@attribute [Authorize]
+@inject IAccountRepository Accounts
+@inject IPaymentLinkRepository LinkRepo
+@inject AuthenticationStateProvider AuthState
+@inject IToastService ToastService
+
+<PageTitle>Payment Links · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.Links">
+<h1>Payment Links</h1>
+<FluentLabel Typo="Typography.Body">
+    Link a checking/savings payment to its matching credit card payment.
+</FluentLabel>
+
+@if (_userId == 0)
+{
+    <Splash Message="Loading..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="16" Style="margin-top:1rem;">
+        <FluentCard>
+            <div class="link-pickers">
+                <FluentSelect TOption="string" Label="Checking / savings account"
+                              @bind-Value="_checkingAccountKey"
+                              @bind-Value:after="LoadCheckingAsync" Width="320px">
+                    <FluentOption Value="">— Select an account —</FluentOption>
+                    @foreach (var acct in _bankAccounts)
+                    {
+                        <FluentOption Value="@acct.AccountId.ToString()">@acct.Name (@acct.AccountType)</FluentOption>
+                    }
+                </FluentSelect>
+
+                <FluentSelect TOption="string" Label="Credit card account"
+                              @bind-Value="_creditCardAccountKey"
+                              @bind-Value:after="LoadCreditCardAsync" Width="320px">
+                    <FluentOption Value="">— Select an account —</FluentOption>
+                    @foreach (var acct in _creditCardAccounts)
+                    {
+                        <FluentOption Value="@acct.AccountId.ToString()">@acct.Name</FluentOption>
+                    }
+                </FluentSelect>
+            </div>
+        </FluentCard>
+
+        @if (_suggestions.Count > 0)
+        {
+            <FluentCard>
+                <FluentLabel Typo="Typography.H5">Suggested matches</FluentLabel>
+                <FluentLabel Typo="Typography.Body">
+                    Same amount, within 7 days. Review before linking.
+                </FluentLabel>
+                <FluentDataGrid Items="_suggestions.AsQueryable()" TGridItem="SuggestedPair" Loading="_matchLoading" Style="margin-top:0.5rem;">
+                    <LoadingContent>
+                        <GridWait />
+                    </LoadingContent>
+                    <ChildContent>
+                    <PropertyColumn Property="@(s => s.Checking.PostedDate)" Format="yyyy-MM-dd" Title="Checking date" Width="120px" />
+                    <PropertyColumn Property="@(s => s.Checking.Description)" Title="Checking" />
+                    <PropertyColumn Property="@(s => s.CreditCard.PostedDate)" Format="yyyy-MM-dd" Title="Card date" Width="120px" />
+                    <PropertyColumn Property="@(s => s.CreditCard.Description)" Title="Card" />
+                    <PropertyColumn Property="@(s => s.Checking.Amount)" Format="C2" Title="Amount" Align="Align.End" Width="120px" />
+                    <TemplateColumn Title="" Width="90px">
+                        <FluentButton Appearance="Appearance.Accent"
+                                      OnClick="@(() => LinkAsync(context.Checking.TransactionId, context.CreditCard.TransactionId))">
+                            Link
+                        </FluentButton>
+                    </TemplateColumn>
+                    </ChildContent>
+                </FluentDataGrid>
+            </FluentCard>
+        }
+
+        @if (SelectedCheckingAccountId is not null && SelectedCreditCardAccountId is not null)
+        {
+            <FluentCard>
+                <FluentLabel Typo="Typography.H5">Manual link</FluentLabel>
+                <div class="link-columns">
+                    <div class="link-column">
+                        <FluentLabel Typo="Typography.Body" Style="font-weight:600;">Checking / savings</FluentLabel>
+                        <FluentDataGrid Items="_checkingTx.AsQueryable()" TGridItem="Transaction" Loading="_checkingLoading">
+                            <LoadingContent>
+                                <GridWait />
+                            </LoadingContent>
+                            <ChildContent>
+                            <TemplateColumn Width="70px">
+                                <FluentButton Appearance="@(IsCheckingPicked(context) ? Appearance.Accent : Appearance.Outline)"
+                                              OnClick="@(() => _pickedChecking = context)">
+                                    @(IsCheckingPicked(context) ? "Picked" : "Pick")
+                                </FluentButton>
+                            </TemplateColumn>
+                            <PropertyColumn Property="@(t => t.PostedDate)" Format="yyyy-MM-dd" Title="Date" Width="110px" />
+                            <PropertyColumn Property="@(t => t.Description)" Title="Description" />
+                            <PropertyColumn Property="@(t => t.Amount)" Format="C2" Title="Amount" Align="Align.End" Width="110px" />
+                            </ChildContent>
+                        </FluentDataGrid>
+                    </div>
+                    <div class="link-column">
+                        <FluentLabel Typo="Typography.Body" Style="font-weight:600;">Credit card</FluentLabel>
+                        <FluentDataGrid Items="_creditCardTx.AsQueryable()" TGridItem="Transaction" Loading="_cardLoading">
+                            <LoadingContent>
+                                <GridWait />
+                            </LoadingContent>
+                            <ChildContent>
+                            <TemplateColumn Width="70px">
+                                <FluentButton Appearance="@(IsCreditCardPicked(context) ? Appearance.Accent : Appearance.Outline)"
+                                              OnClick="@(() => _pickedCreditCard = context)">
+                                    @(IsCreditCardPicked(context) ? "Picked" : "Pick")
+                                </FluentButton>
+                            </TemplateColumn>
+                            <PropertyColumn Property="@(t => t.PostedDate)" Format="yyyy-MM-dd" Title="Date" Width="110px" />
+                            <PropertyColumn Property="@(t => t.Description)" Title="Description" />
+                            <PropertyColumn Property="@(t => t.Amount)" Format="C2" Title="Amount" Align="Align.End" Width="110px" />
+                            </ChildContent>
+                        </FluentDataGrid>
+                    </div>
+                </div>
+                <FluentButton Appearance="Appearance.Accent" Style="margin-top:0.75rem;"
+                              Disabled="@(_pickedChecking is null || _pickedCreditCard is null)"
+                              OnClick="LinkPickedAsync">
+                    Link selected pair
+                </FluentButton>
+            </FluentCard>
+        }
+
+        <FluentCard>
+            <FluentLabel Typo="Typography.H5">Existing links (@_links.Count)</FluentLabel>
+            @if (_links.Count == 0)
+            {
+                <FluentLabel Typo="Typography.Body">No payment links yet.</FluentLabel>
+            }
+            else
+            {
+                <FluentDataGrid Items="_links.AsQueryable()" TGridItem="PaymentLinkView" Loading="_linksLoading" Style="margin-top:0.5rem;">
+                    <LoadingContent>
+                        <GridWait />
+                    </LoadingContent>
+                    <ChildContent>
+                    <PropertyColumn Property="@(l => l.CheckingAccountName)" Title="From" Width="140px" />
+                    <PropertyColumn Property="@(l => l.CheckingDate)" Format="yyyy-MM-dd" Title="Date" Width="110px" />
+                    <PropertyColumn Property="@(l => l.CheckingAmount)" Format="C2" Title="Amount" Align="Align.End" Width="110px" />
+                    <PropertyColumn Property="@(l => l.CreditCardAccountName)" Title="To (card)" Width="140px" />
+                    <PropertyColumn Property="@(l => l.CreditCardDate)" Format="yyyy-MM-dd" Title="Card date" Width="110px" />
+                    <PropertyColumn Property="@(l => l.CreditCardAmount)" Format="C2" Title="Card amount" Align="Align.End" Width="120px" />
+                    <TemplateColumn Title="" Width="90px">
+                        <FluentButton Appearance="Appearance.Stealth" Title="Unlink"
+                                      OnClick="@(() => UnlinkAsync(context.PaymentLinkId))">
+                            Unlink
+                        </FluentButton>
+                    </TemplateColumn>
+                    </ChildContent>
+                </FluentDataGrid>
+            }
+        </FluentCard>
+    </FluentStack>
+}
+</RequirePage>
+
+@code {
+    private int _userId;
+    private List<Account> _bankAccounts = new();
+    private List<Account> _creditCardAccounts = new();
+    private List<Transaction> _checkingTx = new();
+    private List<Transaction> _creditCardTx = new();
+    private List<PaymentLinkView> _links = new();
+    private List<SuggestedPair> _suggestions = new();
+    private bool _linksLoading;
+    private bool _checkingLoading;
+    private bool _cardLoading;
+    private bool _matchLoading;
+
+    private string _checkingAccountKey = "";
+    private string _creditCardAccountKey = "";
+    private Transaction? _pickedChecking;
+    private Transaction? _pickedCreditCard;
+
+    private int? SelectedCheckingAccountId => int.TryParse(_checkingAccountKey, out var id) ? id : null;
+    private int? SelectedCreditCardAccountId => int.TryParse(_creditCardAccountKey, out var id) ? id : null;
+
+    private bool IsCheckingPicked(Transaction t) => _pickedChecking?.TransactionId == t.TransactionId;
+    private bool IsCreditCardPicked(Transaction t) => _pickedCreditCard?.TransactionId == t.TransactionId;
+
+    public sealed record SuggestedPair(Transaction Checking, Transaction CreditCard);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (int.TryParse(idClaim, out var id))
+        {
+            _userId = id;
+            var accounts = await Accounts.GetByOwnerAsync(_userId);
+            _bankAccounts = accounts.Where(a => a.AccountType is AccountType.Checking or AccountType.Savings).ToList();
+            _creditCardAccounts = accounts.Where(a => a.AccountType == AccountType.CreditCard).ToList();
+            await LoadLinksAsync();
+        }
+    }
+
+    private async Task LoadLinksAsync()
+    {
+        _linksLoading = true;
+        StateHasChanged();
+        try
+        {
+            _links = (await LinkRepo.GetByOwnerAsync(_userId)).ToList();
+        }
+        finally
+        {
+            _linksLoading = false;
+        }
+    }
+
+    private async Task LoadCheckingAsync()
+    {
+        _pickedChecking = null;
+        _checkingLoading = true;
+        _matchLoading = true;
+        StateHasChanged();
+        try
+        {
+            _checkingTx = SelectedCheckingAccountId is int accountId
+                ? (await LinkRepo.GetUnlinkedByAccountAsync(accountId, _userId)).ToList()
+                : new();
+        }
+        finally
+        {
+            _checkingLoading = false;
+            _matchLoading = false;
+        }
+        RebuildSuggestions();
+    }
+
+    private async Task LoadCreditCardAsync()
+    {
+        _pickedCreditCard = null;
+        _cardLoading = true;
+        _matchLoading = true;
+        StateHasChanged();
+        try
+        {
+            _creditCardTx = SelectedCreditCardAccountId is int accountId
+                ? (await LinkRepo.GetUnlinkedByAccountAsync(accountId, _userId)).ToList()
+                : new();
+        }
+        finally
+        {
+            _cardLoading = false;
+            _matchLoading = false;
+        }
+        RebuildSuggestions();
+    }
+
+    private void RebuildSuggestions()
+    {
+        _suggestions = new();
+        if (_checkingTx.Count == 0 || _creditCardTx.Count == 0)
+        {
+            return;
+        }
+
+        var usedCard = new HashSet<long>();
+        foreach (var c in _checkingTx)
+        {
+            var match = _creditCardTx.FirstOrDefault(cc =>
+                !usedCard.Contains(cc.TransactionId) &&
+                Math.Abs(cc.Amount) == Math.Abs(c.Amount) &&
+                Math.Abs((cc.PostedDate - c.PostedDate).TotalDays) <= 7);
+            if (match is not null)
+            {
+                usedCard.Add(match.TransactionId);
+                _suggestions.Add(new SuggestedPair(c, match));
+            }
+        }
+    }
+
+    private async Task LinkPickedAsync()
+    {
+        if (_pickedChecking is null || _pickedCreditCard is null)
+        {
+            return;
+        }
+        await LinkAsync(_pickedChecking.TransactionId, _pickedCreditCard.TransactionId);
+    }
+
+    private async Task LinkAsync(long checkingTransactionId, long creditCardTransactionId)
+    {
+        var status = await LinkRepo.CreateAsync(checkingTransactionId, creditCardTransactionId, _userId);
+        if (status == "OK")
+        {
+            ToastService.ShowSuccess("Payment linked.");
+            _pickedChecking = null;
+            _pickedCreditCard = null;
+            await RefreshAllAsync();
+        }
+        else
+        {
+            ToastService.ShowError(status switch
+            {
+                "AlreadyLinked" => "One of those transactions is already linked.",
+                "InvalidChecking" => "The checking transaction is not valid for linking.",
+                "InvalidCreditCard" => "The credit card transaction is not valid for linking.",
+                _ => "Could not create the link."
+            });
+        }
+    }
+
+    private async Task UnlinkAsync(int paymentLinkId)
+    {
+        await LinkRepo.DeleteAsync(paymentLinkId, _userId);
+        ToastService.ShowSuccess("Link removed.");
+        await RefreshAllAsync();
+    }
+
+    private async Task RefreshAllAsync()
+    {
+        await LoadLinksAsync();
+        await LoadCheckingAsync();
+        await LoadCreditCardAsync();
+    }
+}

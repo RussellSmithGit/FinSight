@@ -1,0 +1,85 @@
+.tx-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1rem;
+}
+
+.tx-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.tx-pager-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.tx-pager {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.tx-pager__label {
+    margin: 0 0.5rem;
+    white-space: nowrap;
+}
+
+/* Inline click-to-edit cells. The default state is a borderless text button that looks like plain
+   cell text but invites a click; it is replaced by a native <select> only while being edited. */
+.tx-inline-display {
+    display: inline-block;
+    max-width: 100%;
+    border: 1px solid transparent;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    padding: 4px 8px;
+    border-radius: var(--control-corner-radius, 4px);
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tx-inline-display:hover,
+.tx-inline-display:focus-visible {
+    border-color: var(--neutral-stroke-rest, #c0c0c0);
+    background: var(--neutral-fill-stealth-hover, rgba(0, 0, 0, 0.04));
+}
+
+.tx-inline-select {
+    width: 100%;
+    max-width: 100%;
+    padding: 4px 6px;
+    font: inherit;
+    color: inherit;
+    background: var(--neutral-fill-input-rest, #fff);
+    border: 1px solid var(--accent-fill-rest, #3e4967);
+    border-radius: var(--control-corner-radius, 4px);
+}
+
+.tx-transfer-cell {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.tx-transfer-select {
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 0.85em;
+}
+
+.tx-transfer-arrow {
+    flex: 0 0 auto;
+    color: var(--neutral-foreground-hint, #666);
+}

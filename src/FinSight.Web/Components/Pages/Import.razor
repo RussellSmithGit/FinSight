@@ -1,0 +1,442 @@
+@page "/import"
+@attribute [Authorize]
+@inject IAccountRepository Accounts
+@inject ITransactionRepository Transactions
+@inject ICategoryRepository Categories
+@inject CsvTransactionParser Parser
+@inject IUserRepository Users
+@inject AuthenticationStateProvider AuthState
+@inject IToastService ToastService
+
+<PageTitle>Import · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.Import">
+<h1>Import Transactions</h1>
+
+@if (_userId == 0)
+{
+    <Splash Message="Loading..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="20">
+
+        @* ---------- Step 1: choose / create account ---------- *@
+        <FluentCard AreaRestricted="false">
+            <FluentLabel Typo="Typography.H5">1. Account</FluentLabel>
+
+            <div class="import-row">
+                <FluentSelect TOption="string" Label="Existing account"
+                              @bind-Value="_selectedAccountKey" Width="320px">
+                    <FluentOption Value="">— Select an account —</FluentOption>
+                    @foreach (var acct in _accounts)
+                    {
+                        <FluentOption Value="@acct.AccountId.ToString()">
+                            @acct.Name (@acct.AccountType)
+                        </FluentOption>
+                    }
+                    <FluentOption Value="new">+ Create new account…</FluentOption>
+                </FluentSelect>
+            </div>
+
+            @if (_selectedAccountKey == "new")
+            {
+                <div class="import-row">
+                    <FluentTextField @bind-Value="_newAccount.Name" Label="Name" Placeholder="e.g. Everyday Checking" />
+                    <FluentSelect TOption="string" Label="Type" @bind-Value="NewAccountTypeKey">
+                        @foreach (var t in Enum.GetValues<AccountType>())
+                        {
+                            <FluentOption Value="@t.ToString()">@t</FluentOption>
+                        }
+                    </FluentSelect>
+                    <FluentTextField @bind-Value="_newAccount.Institution" Label="Institution (optional)" />
+                    <FluentButton Appearance="Appearance.Accent" OnClick="CreateAccountAsync">Create</FluentButton>
+                </div>
+            }
+        </FluentCard>
+
+        @* ---------- Step 2: upload ---------- *@
+        @if (SelectedAccountId is not null)
+        {
+            <FluentCard>
+                <FluentLabel Typo="Typography.H5">2. Upload CSV</FluentLabel>
+                <FluentInputFile Mode="InputFileMode.Stream"
+                                 Multiple="false"
+                                 MaximumFileSize="@(20L * 1024 * 1024)"
+                                 Accept=".csv,text/csv"
+                                 OnFileUploaded="OnFileUploadedAsync"
+                                 Style="margin-top:0.5rem;">
+                    <ChildContent>
+                        <label>
+                            <FluentIcon Value="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size24.ArrowUpload())" />
+                            Drag a CSV file here or click to browse.
+                        </label>
+                    </ChildContent>
+                </FluentInputFile>
+            </FluentCard>
+        }
+
+        @* ---------- Step 3: map columns & preview ---------- *@
+        @if (_csvData is not null)
+        {
+            <FluentCard AreaRestricted="false">
+                <FluentLabel Typo="Typography.H5">3. Map columns</FluentLabel>
+                <div class="import-row">
+                    <FluentSelect TOption="string" Label="Date" @bind-Value="_mapping.DateColumn" Width="180px">
+                        @ColumnOptions()
+                    </FluentSelect>
+                    <FluentSelect TOption="string" Label="Description" @bind-Value="_mapping.DescriptionColumn" Width="180px">
+                        @ColumnOptions()
+                    </FluentSelect>
+                    <FluentSelect TOption="string" Label="Amount" @bind-Value="_mapping.AmountColumn" Width="180px">
+                        @ColumnOptions()
+                    </FluentSelect>
+                </div>
+                <div class="import-row">
+                    <FluentSelect TOption="string" Label="Debit (optional)" @bind-Value="_mapping.DebitColumn" Width="180px">
+                        @ColumnOptions()
+                    </FluentSelect>
+                    <FluentSelect TOption="string" Label="Credit (optional)" @bind-Value="_mapping.CreditColumn" Width="180px">
+                        @ColumnOptions()
+                    </FluentSelect>
+                    <FluentCheckbox @bind-Value="_mapping.NegateAmount" Label="Flip amount sign" />
+                </div>
+                <div class="import-row">
+                    <FluentSelect TOption="string" Label="Type (optional)" @bind-Value="_mapping.TypeColumn" Width="180px">
+                        @ColumnOptions()
+                    </FluentSelect>
+                    <FluentSelect TOption="string" Label="Category (optional)" @bind-Value="_mapping.CategoryColumn" Width="180px">
+                        @ColumnOptions()
+                    </FluentSelect>
+                    <FluentTextField @bind-Value="_mapping.PaymentTypeValues" Label="Payment type value(s)"
+                                     Placeholder="Payment"
+                                     title="Comma-separated. When the Type column matches, the amount is made positive; otherwise negative." />
+                    <FluentButton Appearance="Appearance.Neutral" OnClick="BuildPreview">Preview</FluentButton>
+                </div>
+                <div class="import-row">
+                    <FluentSelect TOption="string" Label="Parent category (optional)" @bind-Value="_mapping.ParentCategoryColumn" Width="180px">
+                        @ColumnOptions()
+                    </FluentSelect>
+                    <FluentSelect TOption="string" Label="Owner / For (optional)" @bind-Value="_mapping.OwnerColumn" Width="180px">
+                        @ColumnOptions()
+                    </FluentSelect>
+                    <FluentSelect TOption="string" Label="Frequency (optional)" @bind-Value="_mapping.FrequencyColumn" Width="180px">
+                        @ColumnOptions()
+                    </FluentSelect>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(_mapping.TypeColumn))
+                {
+                    <FluentLabel Typo="Typography.Body" Style="margin-top:0.25rem;opacity:0.8;">
+                        Sign is normalized by type: rows matching “@_mapping.PaymentTypeValues” are positive (payments), all others negative.
+                    </FluentLabel>
+                }
+
+                @if (_preview is not null)
+                {
+                    @if (_preview.Errors.Count > 0)
+                    {
+                        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="true">
+                            @_preview.Errors.Count row(s) could not be parsed and will be skipped.
+                            First issue: @_preview.Errors[0]
+                        </FluentMessageBar>
+                    }
+
+                    <FluentLabel Typo="Typography.Body" Style="margin-top:0.5rem;">
+                        @_preview.Transactions.Count transaction(s) ready to import.
+                    </FluentLabel>
+
+                    <FluentDataGrid Items="_preview.Transactions.Take(10).AsQueryable()" TGridItem="Transaction" Loading="_previewLoading" Style="margin-top:0.5rem;">
+                        <LoadingContent>
+                            <GridWait />
+                        </LoadingContent>
+                        <ChildContent>
+                        <PropertyColumn Property="@(t => t.PostedDate)" Format="yyyy-MM-dd" Title="Date" />
+                        <PropertyColumn Property="@(t => t.Description)" Title="Description" />
+                        <TemplateColumn Title="Category">
+                            @context.CategoryName@(string.IsNullOrWhiteSpace(context.ParentCategoryName) ? "" : $" (in {context.ParentCategoryName})")
+                        </TemplateColumn>
+                        <TemplateColumn Title="Frequency">@FrequencyLabel(context.PurchaseKind)</TemplateColumn>
+                        <TemplateColumn Title="Owner">@OwnerLabel(context)</TemplateColumn>
+                        <PropertyColumn Property="@(t => t.Amount)" Format="C2" Title="Amount" Align="Align.End" />
+                        </ChildContent>
+                    </FluentDataGrid>
+
+                    <FluentButton Appearance="Appearance.Accent" OnClick="ImportAsync"
+                                  Disabled="@(_preview.Transactions.Count == 0 || _importing)"
+                                  Style="margin-top:0.75rem;">
+                        @(_importing ? "Importing..." : $"Import {_preview.Transactions.Count} transactions")
+                    </FluentButton>
+                }
+            </FluentCard>
+        }
+
+        @* ---------- Recent transactions ---------- *@
+        @if (_recent.Count > 0)
+        {
+            <FluentCard>
+                <FluentLabel Typo="Typography.H5">Recent transactions</FluentLabel>
+                <FluentDataGrid Items="_recent.AsQueryable()" TGridItem="Transaction" Loading="_recentLoading" Style="margin-top:0.5rem;">
+                    <LoadingContent>
+                        <GridWait />
+                    </LoadingContent>
+                    <ChildContent>
+                    <PropertyColumn Property="@(t => t.PostedDate)" Format="yyyy-MM-dd" Title="Date" />
+                    <PropertyColumn Property="@(t => t.Description)" Title="Description" />
+                    <PropertyColumn Property="@(t => t.CategoryName)" Title="Category" />
+                    <PropertyColumn Property="@(t => t.Amount)" Format="C2" Title="Amount" Align="Align.End" />
+                    </ChildContent>
+                </FluentDataGrid>
+            </FluentCard>
+        }
+    </FluentStack>
+}
+</RequirePage>
+
+@code {
+    private int _userId;
+    private List<Account> _accounts = new();
+    private List<AppUser> _appUsers = new();
+    private string _selectedAccountKey = "";
+    private readonly Account _newAccount = new() { AccountType = AccountType.Checking };
+
+    private string NewAccountTypeKey
+    {
+        get => _newAccount.AccountType.ToString();
+        set
+        {
+            if (Enum.TryParse<AccountType>(value, out var t))
+            {
+                _newAccount.AccountType = t;
+            }
+        }
+    }
+
+    private CsvData? _csvData;
+    private CsvColumnMapping _mapping = new();
+    private CsvBuildResult? _preview;
+    private bool _importing;
+    private List<Transaction> _recent = new();
+    private bool _previewLoading;
+    private bool _recentLoading;
+
+    private int? SelectedAccountId =>
+        int.TryParse(_selectedAccountKey, out var id) ? id : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (int.TryParse(idClaim, out var id))
+        {
+            _userId = id;
+            await LoadAccountsAsync();
+            _appUsers = (await Users.GetAllAsync()).ToList();
+        }
+    }
+
+    private async Task LoadAccountsAsync()
+    {
+        _accounts = (await Accounts.GetByOwnerAsync(_userId)).ToList();
+    }
+
+    private async Task CreateAccountAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newAccount.Name)) return;
+        _newAccount.OwnerUserId = _userId;
+        var id = await Accounts.CreateAsync(_newAccount);
+        await LoadAccountsAsync();
+        _selectedAccountKey = id.ToString();
+        _newAccount.Name = "";
+        _newAccount.Institution = null;
+    }
+
+    private async Task OnFileUploadedAsync(FluentInputFileEventArgs file)
+    {
+        if (file.Stream is null) return;
+
+        _previewLoading = true;
+        StateHasChanged();
+        try
+        {
+            using var ms = new MemoryStream();
+            await file.Stream.CopyToAsync(ms);
+            ms.Position = 0;
+
+            _csvData = await Parser.ReadAsync(ms);
+            _mapping = Parser.GuessMapping(_csvData.Headers);
+            _preview = null;
+            BuildPreview();
+        }
+        finally
+        {
+            _previewLoading = false;
+        }
+    }
+
+    private void BuildPreview()
+    {
+        if (_csvData is null) return;
+        _preview = Parser.Build(_csvData, _mapping);
+    }
+
+    private async Task ImportAsync()
+    {
+        if (_preview is null || SelectedAccountId is not int accountId) return;
+
+        _importing = true;
+        try
+        {
+            await ResolveCategoriesAsync(_preview.Transactions);
+            ResolveOwners(_preview.Transactions);
+
+            var batchId = $"csv-{DateTime.UtcNow:yyyyMMddHHmmss}";
+            var result = await Transactions.BulkImportAsync(accountId, batchId, _preview.Transactions);
+            ToastService.ShowSuccess($"Imported {result.InsertedCount} transaction(s); {result.SkippedCount} duplicate(s) skipped.");
+            _recentLoading = true;
+            StateHasChanged();
+            _recent = (await Transactions.GetByAccountAsync(accountId, 50)).ToList();
+            _csvData = null;
+            _preview = null;
+        }
+        finally
+        {
+            _importing = false;
+            _recentLoading = false;
+        }
+    }
+
+    private async Task ResolveCategoriesAsync(IReadOnlyList<Transaction> transactions)
+    {
+        // Map mapped category names to existing category IDs, auto-creating any
+        // that don't yet exist for this user, so imported categories are persisted.
+        // Parent categories are resolved first so a child can reference its parent's id.
+        var existing = (await Categories.GetByOwnerAsync(_userId)).ToList();
+        var idByName = existing.ToDictionary(c => c.Name, c => c.CategoryId, StringComparer.OrdinalIgnoreCase);
+        var parentByName = existing.ToDictionary(c => c.Name, c => c.ParentCategoryId, StringComparer.OrdinalIgnoreCase);
+
+        async Task<int> EnsureCategoryAsync(string name, int? parentId)
+        {
+            if (!idByName.TryGetValue(name, out var id))
+            {
+                id = await Categories.UpsertAsync(new Category
+                {
+                    OwnerUserId = _userId,
+                    Name = name,
+                    ParentCategoryId = parentId,
+                });
+                idByName[name] = id;
+                parentByName[name] = parentId;
+            }
+            else if (parentId is not null &&
+                     (!parentByName.TryGetValue(name, out var current) || current is null))
+            {
+                // Category already exists but has no parent yet — attach the one from the import.
+                await Categories.UpsertAsync(new Category
+                {
+                    CategoryId = id,
+                    OwnerUserId = _userId,
+                    Name = name,
+                    Color = existing.FirstOrDefault(c => c.CategoryId == id)?.Color,
+                    ParentCategoryId = parentId,
+                });
+                parentByName[name] = parentId;
+            }
+            return id;
+        }
+
+        foreach (var tx in transactions)
+        {
+            if (string.IsNullOrWhiteSpace(tx.CategoryName))
+            {
+                tx.CategoryId = null;
+                continue;
+            }
+
+            int? parentId = null;
+            if (!string.IsNullOrWhiteSpace(tx.ParentCategoryName))
+            {
+                parentId = await EnsureCategoryAsync(tx.ParentCategoryName!, null);
+            }
+
+            tx.CategoryId = await EnsureCategoryAsync(tx.CategoryName!, parentId);
+        }
+    }
+
+    // Resolves the raw owner name parsed from the CSV (stashed on ForUserName when ForKind is User)
+    // to an app user via a fuzzy name match. Unmatched names fall back to "None".
+    private void ResolveOwners(IReadOnlyList<Transaction> transactions)
+    {
+        foreach (var tx in transactions)
+        {
+            if (tx.ForKind != TransactionForKind.User)
+            {
+                tx.ForUserId = null;
+                tx.ForUserName = null;
+                continue;
+            }
+
+            var match = FuzzyMatchUser(tx.ForUserName);
+            if (match is null)
+            {
+                tx.ForKind = TransactionForKind.None;
+                tx.ForUserId = null;
+                tx.ForUserName = null;
+            }
+            else
+            {
+                tx.ForUserId = match.UserId;
+                tx.ForUserName = match.FullName;
+            }
+        }
+    }
+
+    private AppUser? FuzzyMatchUser(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var n = name.Trim();
+
+        // Exact (case-insensitive) full name or username.
+        var exact = _appUsers.FirstOrDefault(u =>
+            string.Equals(u.FullName, n, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(u.UserName, n, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null) return exact;
+
+        // Substring either direction (e.g. "Russell" -> "Russell Smith", or first name only).
+        var contains = _appUsers.FirstOrDefault(u =>
+            u.FullName.Contains(n, StringComparison.OrdinalIgnoreCase) ||
+            n.Contains(u.FullName, StringComparison.OrdinalIgnoreCase) ||
+            u.UserName.Contains(n, StringComparison.OrdinalIgnoreCase));
+        if (contains is not null) return contains;
+
+        // First-name / token match against the user's full name.
+        return _appUsers.FirstOrDefault(u =>
+            u.FullName.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                      .Any(tok => string.Equals(tok, n, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private static string FrequencyLabel(PurchaseKind kind) => TransactionLabels.FrequencyLabel(kind);
+
+    private static string OwnerLabel(Transaction tx) => tx.ForKind == TransactionForKind.User
+        ? (string.IsNullOrWhiteSpace(tx.ForUserName) ? "(user)" : tx.ForUserName!)
+        : TransactionLabels.ForKindLabel(tx.ForKind);
+
+    private RenderFragment ColumnOptions() => builder =>
+    {
+        var seq = 0;
+        builder.OpenComponent<FluentOption<string>>(seq++);
+        builder.AddAttribute(seq++, "Value", "");
+        builder.AddAttribute(seq++, "ChildContent", (RenderFragment)(b => b.AddContent(0, "—")));
+        builder.CloseComponent();
+
+        if (_csvData is not null)
+        {
+            foreach (var header in _csvData.Headers)
+            {
+                builder.OpenComponent<FluentOption<string>>(seq++);
+                builder.AddAttribute(seq++, "Value", header);
+                builder.AddAttribute(seq++, "ChildContent", (RenderFragment)(b => b.AddContent(0, header)));
+                builder.CloseComponent();
+            }
+        }
+    };
+}

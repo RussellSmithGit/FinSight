@@ -1,0 +1,17 @@
+.link-pickers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+    align-items: flex-end;
+}
+
+.link-columns {
+    display: flex;
+    gap: 1.5rem;
+    margin-top: 0.5rem;
+}
+
+.link-column {
+    flex: 1 1 0;
+    min-width: 0;
+}

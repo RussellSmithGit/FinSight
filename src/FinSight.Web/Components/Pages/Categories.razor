@@ -1,0 +1,671 @@
+@page "/categories"
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject ICategoryRepository CategoryRepo
+@inject ITransactionRepository TransactionRepo
+@inject IUserRepository UserRepo
+@inject AuthenticationStateProvider AuthState
+@inject IToastService ToastService
+@inject CategorySummaryPdfService Pdf
+@inject IJSRuntime JS
+
+<PageTitle>Categories · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.Categories">
+<div class="cat-page-head">
+    <h1>Categories</h1>
+    @if (_userId != 0)
+    {
+        <div class="cat-toolbar">
+            <FluentButton Appearance="Appearance.Accent" OnClick="OpenAddDialog"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Add())">Add category</FluentButton>
+            @if (_categories.Count > 0)
+            {
+                <FluentButton Appearance="Appearance.Neutral" OnClick="OpenPdfAsync"
+                              IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open PDF</FluentButton>
+                <FluentButton Appearance="Appearance.Neutral" OnClick="DownloadPdfAsync"
+                              IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ArrowDownload())">Download PDF</FluentButton>
+            }
+        </div>
+    }
+</div>
+
+@if (_userId == 0)
+{
+    <Splash Message="Loading..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="24" VerticalAlignment="VerticalAlignment.Top">
+        <FluentCard Class="cat-list-card">
+            <FluentLabel Typo="Typography.H5">Your categories</FluentLabel>
+            @if (_categories.Count == 0)
+            {
+                <FluentLabel Typo="Typography.Body" Style="margin-top:0.5rem;">No categories yet. Use the &ldquo;Add category&rdquo; button to create one.</FluentLabel>
+            }
+            else
+            {
+                <div class="cat-grid cat-grid-clickable">
+                    <FluentDataGrid Items="_categories.AsQueryable()" TGridItem="Category"
+                                    Pagination="_catPagination" RowClass="CategoryRowClass" Loading="_catLoading"
+                                    OnRowClick="OnCategoryRowClick" Style="margin-top:0.5rem;">
+                        <LoadingContent>
+                            <GridWait />
+                        </LoadingContent>
+                        <ChildContent>
+                        <TemplateColumn Title="Actions" Width="120px">
+                            <FluentButton Appearance="Appearance.Stealth" Title="Edit category"
+                                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Edit())"
+                                          OnClick="@(() => Edit(context))" />
+                            <FluentButton Appearance="Appearance.Stealth" Title="Delete category"
+                                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Delete())"
+                                          OnClick="@(() => DeleteAsync(context))" />
+                        </TemplateColumn>
+                        <TemplateColumn Title="Name" SortBy="_nameSort">
+                            <span class="cat-swatch" style="background:@(context.Color ?? "#888")"></span>
+                            <span class="cat-name">@context.Name</span>
+                        </TemplateColumn>
+                        <PropertyColumn Property="@(c => c.ParentCategoryName)" Title="Parent" Width="140px" Sortable="true" />
+                        <PropertyColumn Property="@(c => c.CategoryTypeName)" Title="Type" Width="120px" Sortable="true" />
+                        <TemplateColumn Title="Mandatory" Width="110px" Align="Align.Center" Sortable="true" SortBy="_mandatorySort">
+                            @if (context.Mandatory)
+                            {
+                                <FluentIcon Value="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Checkmark())" Color="Color.Success" Title="Mandatory" />
+                            }
+                        </TemplateColumn>
+                        <TemplateColumn Title="Priority" Width="130px" Sortable="true" SortBy="_prioritySort">
+                            @PriorityLabel(context.PriorityLevel)
+                        </TemplateColumn>
+                        <PropertyColumn Property="@(c => c.Total)" Format="C2" Title="Total" Align="Align.End" Width="120px" Sortable="true" />
+                        <PropertyColumn Property="@(c => c.TransactionCount)" Title="Txns" Align="Align.End" Width="90px" Sortable="true" />
+                        <PropertyColumn Property="@(c => c.AccountCount)" Title="Accounts" Align="Align.End" Width="100px" Sortable="true" />
+                        </ChildContent>
+                    </FluentDataGrid>
+                    <FluentPaginator State="_catPagination" Style="margin-top:0.5rem;" />
+                </div>
+            }
+        </FluentCard>
+
+    </FluentStack>
+
+    @if (_showEditDialog)
+    {
+        <FluentDialog Modal="true" TrapFocus="true" aria-label="@(_edit.CategoryId == 0 ? "Add category" : "Edit category")">
+            <FluentDialogHeader>
+                <FluentLabel Typo="Typography.PaneHeader">@(_edit.CategoryId == 0 ? "Add category" : "Edit category")</FluentLabel>
+            </FluentDialogHeader>
+            <FluentDialogBody>
+            <div class="cat-field"><FluentTextField @bind-Value="_edit.Name" Label="Name" /></div>
+            <div class="cat-field">
+                <label class="cat-color-label">Color</label>
+                <div class="cat-color-row">
+                    <FluentCheckbox @bind-Value="_hasColor" Label="Assign a color" />
+                    @if (_hasColor)
+                    {
+                        <input type="color" @bind="_colorValue" class="cat-color" />
+                    }
+                </div>
+            </div>
+            <div class="cat-field">
+                <FluentSelect TOption="string" Label="Parent category (optional)"
+                              Value="@EditParentKey"
+                              ValueChanged="@((string? v) => OnParentSelected(v))"
+                              Width="100%" Height="320px">
+                    <FluentOption Value="">— None —</FluentOption>
+                    <FluentOption Value="@NewParentKey">＋ New parent category…</FluentOption>
+                    @foreach (var c in _categories.Where(c => c.CategoryId != _edit.CategoryId))
+                    {
+                        <FluentOption Value="@c.CategoryId.ToString()">@c.Name</FluentOption>
+                    }
+                </FluentSelect>
+                @if (_addingParent)
+                {
+                    <div class="cat-new-parent">
+                        <FluentTextField @bind-Value="_newParentName" Placeholder="New parent name" Style="flex:1;" />
+                        <FluentButton Appearance="Appearance.Accent" OnClick="CreateParentAsync">Create</FluentButton>
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="CancelAddParent">Cancel</FluentButton>
+                    </div>
+                }
+            </div>
+            <div class="cat-field">
+                <FluentSelect TOption="string" Label="Category type (optional)"
+                              Value="@(_edit.CategoryTypeId?.ToString() ?? "")"
+                              ValueChanged="@((string? v) => _edit.CategoryTypeId = int.TryParse(v, out var id) ? id : null)"
+                              Width="100%">
+                    <FluentOption Value="">— None —</FluentOption>
+                    @foreach (var ct in _categoryTypes)
+                    {
+                        <FluentOption Value="@ct.CategoryTypeId.ToString()">@ct.Name</FluentOption>
+                    }
+                </FluentSelect>
+            </div>
+            <div class="cat-field">
+                <FluentSelect TOption="string" Label="Default transaction type"
+                              Value="@(((byte)(_edit.DefaultPurchaseKind ?? PurchaseKind.None)).ToString())"
+                              ValueChanged="@((string? v) => OnDefaultKindSelected(v))"
+                              Width="100%">
+                    @foreach (var pk in PurchaseKinds)
+                    {
+                        <FluentOption Value="@(((byte)pk).ToString())">@PurchaseKindLabel(pk)</FluentOption>
+                    }
+                </FluentSelect>
+            </div>
+            <div class="cat-field">
+                <FluentSelect TOption="string" Label="Priority level"
+                              Value="@(((byte)(_edit.PriorityLevel ?? 0)).ToString())"
+                              ValueChanged="@((string? v) => OnPrioritySelected(v))"
+                              Width="100%">
+                    <FluentOption Value="0">— None —</FluentOption>
+                    @foreach (var pr in Priorities)
+                    {
+                        <FluentOption Value="@(((byte)pr).ToString())">@PriorityLabel(pr)</FluentOption>
+                    }
+                </FluentSelect>
+            </div>
+            <div class="cat-field">
+                <FluentCheckbox @bind-Value="_edit.Mandatory" Label="Mandatory (non-negotiable)" />
+            </div>
+            </FluentDialogBody>
+            <FluentDialogFooter>
+                <FluentButton Appearance="Appearance.Accent" OnClick="SaveAsync">Save</FluentButton>
+                <FluentButton Appearance="Appearance.Neutral" OnClick="CloseEditDialog">Cancel</FluentButton>
+            </FluentDialogFooter>
+        </FluentDialog>
+    }
+
+    @if (_selectedCategory is not null)
+    {
+        <FluentCard Style="margin-top:24px;">
+            <FluentLabel Typo="Typography.H5">Transactions in "@_selectedCategory.Name"</FluentLabel>
+            @if (_categoryTransactions.Count == 0)
+            {
+                <FluentLabel Typo="Typography.Body" Style="margin-top:0.5rem;">No transactions are assigned to this category.</FluentLabel>
+            }
+            else
+            {
+                <div class="cat-grid">
+                    <FluentDataGrid Items="_categoryTransactions.AsQueryable()" TGridItem="Transaction"
+                                    Pagination="_txPagination" Loading="_txLoading" Style="margin-top:0.5rem;">
+                        <LoadingContent>
+                            <GridWait />
+                        </LoadingContent>
+                        <ChildContent>
+                        <PropertyColumn Property="@(t => t.PostedDate)" Format="yyyy-MM-dd" Title="Date" Width="120px" Sortable="true" />
+                        <PropertyColumn Property="@(t => t.Description)" Title="Description" Sortable="true" />
+                        <PropertyColumn Property="@(t => t.AccountName)" Title="Account" Width="140px" Sortable="true" />
+                        <PropertyColumn Property="@(t => t.Amount)" Format="C2" Title="Amount" Align="Align.End" Width="120px" Sortable="true" />
+                        @* Click-to-edit inline editors (see Transactions.razor): a cheap text button
+                           by default, a native <select> only while editing — avoids hundreds of live
+                           Fluent web components per page that leaked detached DOM and crashed the tab. *@
+                        <TemplateColumn Title="Type" Width="150px" Sortable="true" SortBy="_typeSort">
+                            @if (IsEditing(context.TransactionId, "type"))
+                            {
+                                <select @ref="_editSelectRef" class="cat-inline-select"
+                                        value="@(((byte)context.PurchaseKind).ToString())"
+                                        @onchange="@(e => CommitTypeAsync(context, e))"
+                                        @onblur="EndEdit">
+                                    @foreach (var pk in PurchaseKinds)
+                                    {
+                                        <option value="@(((byte)pk).ToString())">@PurchaseKindLabel(pk)</option>
+                                    }
+                                </select>
+                            }
+                            else
+                            {
+                                <button type="button" class="cat-inline-display"
+                                        @onclick="@(() => BeginEdit(context.TransactionId, "type"))">
+                                    @PurchaseKindLabel(context.PurchaseKind)
+                                </button>
+                            }
+                        </TemplateColumn>
+                        <TemplateColumn Title="For" Width="180px" Sortable="true" SortBy="_forSort">
+                            @if (IsEditing(context.TransactionId, "for"))
+                            {
+                                <select @ref="_editSelectRef" class="cat-inline-select"
+                                        value="@ForValue(context)"
+                                        @onchange="@(e => CommitForAsync(context, e))"
+                                        @onblur="EndEdit">
+                                    <option value="none">None</option>
+                                    <option value="all">All</option>
+                                    <option value="both">Both</option>
+                                    <option value="5050">50/50</option>
+                                    @foreach (var u in _users)
+                                    {
+                                        <option value="@u.UserId.ToString()">@u.FullName</option>
+                                    }
+                                </select>
+                            }
+                            else
+                            {
+                                <button type="button" class="cat-inline-display"
+                                        @onclick="@(() => BeginEdit(context.TransactionId, "for"))">
+                                    @ForLabel(context)
+                                </button>
+                            }
+                        </TemplateColumn>
+                        <TemplateColumn Title="Category" Width="220px">
+                            @if (IsEditing(context.TransactionId, "cat"))
+                            {
+                                <select @ref="_editSelectRef" class="cat-inline-select"
+                                        value="@(context.CategoryId?.ToString() ?? "")"
+                                        @onchange="@(e => CommitCategoryAsync(context, e))"
+                                        @onblur="EndEdit">
+                                    <option value="">— Uncategorized —</option>
+                                    @foreach (var cat in _categories)
+                                    {
+                                        <option value="@cat.CategoryId.ToString()">@cat.Name</option>
+                                    }
+                                </select>
+                            }
+                            else
+                            {
+                                <button type="button" class="cat-inline-display"
+                                        @onclick="@(() => BeginEdit(context.TransactionId, "cat"))">
+                                    @(context.CategoryName ?? "— Uncategorized —")
+                                </button>
+                            }
+                        </TemplateColumn>
+                        </ChildContent>
+                    </FluentDataGrid>
+                    <FluentPaginator State="_txPagination" Style="margin-top:0.5rem;" />
+                </div>
+            }
+        </FluentCard>
+    }
+}
+</RequirePage>
+
+@code {
+    private int _userId;
+    private List<Category> _categories = new();
+    private List<CategoryType> _categoryTypes = new();
+    private List<AppUser> _users = new();
+    private Category _edit = new();
+    private string _colorValue = "#3b82f6";
+    private bool _hasColor;
+    private bool _showEditDialog;
+
+    private Category? _selectedCategory;
+    private List<Transaction> _categoryTransactions = new();
+    private bool _catLoading;
+    private bool _txLoading;
+
+    private readonly PaginationState _catPagination = new() { ItemsPerPage = 10 };
+    private readonly PaginationState _txPagination = new() { ItemsPerPage = 10 };
+
+    private static readonly GridSort<Category> _nameSort = GridSort<Category>.ByAscending(c => c.Name);
+    private static readonly GridSort<Category> _mandatorySort = GridSort<Category>.ByAscending(c => c.Mandatory);
+    private static readonly GridSort<Category> _prioritySort = GridSort<Category>.ByAscending(c => c.PriorityLevel);
+
+    private static readonly CategoryPriority[] Priorities =
+        (CategoryPriority[])Enum.GetValues(typeof(CategoryPriority));
+
+    private static string PriorityLabel(CategoryPriority? priority) => priority switch
+    {
+        CategoryPriority.Required => "Required",
+        CategoryPriority.NeedToHave => "Need to have",
+        CategoryPriority.NiceToHave => "Nice to have",
+        CategoryPriority.WantToHave => "Want to have",
+        CategoryPriority.Luxury => "Luxury",
+        _ => ""
+    };
+
+    private static readonly PurchaseKind[] PurchaseKinds = TransactionLabels.Frequencies;
+    private static string PurchaseKindLabel(PurchaseKind kind) => TransactionLabels.FrequencyLabel(kind);
+    private static readonly GridSort<Transaction> _typeSort = GridSort<Transaction>.ByAscending(t => t.PurchaseKind);
+    private static readonly GridSort<Transaction> _forSort = GridSort<Transaction>.ByAscending(t => t.ForKind);
+
+    // Click-to-edit state for the inline Type/For/Category editors on the per-category transaction
+    // grid. Only the single (_editRowId, _editCol) cell renders a live <select>; see Transactions.razor.
+    private long? _editRowId;
+    private string? _editCol;
+    private ElementReference _editSelectRef;
+    private bool _focusEditor;
+
+    private bool IsEditing(long rowId, string col) => _editRowId == rowId && _editCol == col;
+
+    private void BeginEdit(long rowId, string col)
+    {
+        _editRowId = rowId;
+        _editCol = col;
+        _focusEditor = true;
+    }
+
+    private void EndEdit()
+    {
+        _editRowId = null;
+        _editCol = null;
+    }
+
+    private async Task CommitTypeAsync(Transaction tx, ChangeEventArgs e)
+    {
+        EndEdit();
+        await SetPurchaseKindAsync(tx, e.Value?.ToString());
+    }
+
+    private async Task CommitForAsync(Transaction tx, ChangeEventArgs e)
+    {
+        EndEdit();
+        await SetForWhomAsync(tx, e.Value?.ToString());
+    }
+
+    private async Task CommitCategoryAsync(Transaction tx, ChangeEventArgs e)
+    {
+        EndEdit();
+        await ReassignCategoryAsync(tx, e.Value?.ToString());
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusEditor)
+        {
+            _focusEditor = false;
+            try { await _editSelectRef.FocusAsync(); }
+            catch (JSException) { }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (int.TryParse(idClaim, out var id))
+        {
+            _userId = id;
+            _users = (await UserRepo.GetAllAsync()).ToList();
+            _categoryTypes = (await CategoryRepo.GetTypesAsync()).ToList();
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _catLoading = true;
+        StateHasChanged();
+        try
+        {
+            _categories = (await CategoryRepo.GetByOwnerAsync(_userId)).ToList();
+        }
+        finally
+        {
+            _catLoading = false;
+        }
+    }
+
+    private string CategoryRowClass(Category c) =>
+        _selectedCategory is not null && c.CategoryId == _selectedCategory.CategoryId ? "cat-row-selected" : string.Empty;
+
+    private async Task OnCategoryRowClick(FluentDataGridRow<Category> row)
+    {
+        if (row.Item is null)
+        {
+            return;
+        }
+        await SelectCategoryAsync(row.Item);
+    }
+
+    private async Task SelectCategoryAsync(Category c)
+    {
+        _selectedCategory = c;
+        await _txPagination.SetCurrentPageIndexAsync(0);
+        await LoadCategoryTransactionsAsync();
+    }
+
+    private async Task LoadCategoryTransactionsAsync()
+    {
+        if (_selectedCategory is null)
+        {
+            _categoryTransactions = new();
+            return;
+        }
+        _txLoading = true;
+        StateHasChanged();
+        try
+        {
+            _categoryTransactions = (await TransactionRepo.GetByCategoryAsync(_userId, _selectedCategory.CategoryId)).ToList();
+        }
+        finally
+        {
+            _txLoading = false;
+        }
+    }
+
+    private async Task ReassignCategoryAsync(Transaction tx, string? value)
+    {
+        int? categoryId = int.TryParse(value, out var id) ? id : null;
+        await TransactionRepo.SetCategoryAsync(tx.TransactionId, categoryId, _userId);
+        ToastService.ShowSuccess("Category updated.");
+        // The transaction may no longer belong to the selected category, so reload the list.
+        await LoadCategoryTransactionsAsync();
+    }
+
+    private async Task SetPurchaseKindAsync(Transaction tx, string? value)
+    {
+        if (!byte.TryParse(value, out var raw))
+        {
+            return;
+        }
+        var kind = (PurchaseKind)raw;
+        tx.PurchaseKind = kind;
+        await TransactionRepo.SetPurchaseKindAsync(tx.TransactionId, kind, _userId);
+        ToastService.ShowSuccess("Purchase type updated.");
+    }
+
+    private static string ForValue(Transaction tx) => tx.ForKind switch
+    {
+        TransactionForKind.All => "all",
+        TransactionForKind.Both => "both",
+        TransactionForKind.Split5050 => "5050",
+        TransactionForKind.User => tx.ForUserId?.ToString() ?? "none",
+        _ => "none"
+    };
+
+    // Display label for the read-only "For" cell (the click-to-edit text button).
+    private static string ForLabel(Transaction tx) => tx.ForKind switch
+    {
+        TransactionForKind.All => "All",
+        TransactionForKind.Both => "Both",
+        TransactionForKind.Split5050 => "50/50",
+        TransactionForKind.User => tx.ForUserName ?? "User",
+        _ => "None"
+    };
+
+    private async Task SetForWhomAsync(Transaction tx, string? value)
+    {
+        TransactionForKind kind;
+        int? forUserId = null;
+        if (value == "all")
+        {
+            kind = TransactionForKind.All;
+        }
+        else if (value == "both")
+        {
+            kind = TransactionForKind.Both;
+        }
+        else if (value == "5050")
+        {
+            kind = TransactionForKind.Split5050;
+        }
+        else if (int.TryParse(value, out var uid))
+        {
+            kind = TransactionForKind.User;
+            forUserId = uid;
+        }
+        else
+        {
+            kind = TransactionForKind.None;
+        }
+
+        tx.ForKind = kind;
+        tx.ForUserId = forUserId;
+        tx.ForUserName = forUserId is null ? null : _users.FirstOrDefault(u => u.UserId == forUserId)?.FullName;
+        await TransactionRepo.SetForWhomAsync(tx.TransactionId, kind, forUserId, _userId);
+        ToastService.ShowSuccess("Updated who this is for.");
+    }
+
+    private void OpenAddDialog()
+    {
+        ResetForm();
+        _addingParent = false;
+        _showEditDialog = true;
+    }
+
+    private void CloseEditDialog()
+    {
+        _showEditDialog = false;
+        _addingParent = false;
+        ResetForm();
+    }
+
+    private void Edit(Category c)
+    {
+        _edit = new Category { CategoryId = c.CategoryId, OwnerUserId = c.OwnerUserId, Name = c.Name, Color = c.Color, ParentCategoryId = c.ParentCategoryId, CategoryTypeId = c.CategoryTypeId, DefaultPurchaseKind = c.DefaultPurchaseKind, Mandatory = c.Mandatory, PriorityLevel = c.PriorityLevel };
+        _colorValue = string.IsNullOrWhiteSpace(c.Color) ? "#3b82f6" : c.Color!;
+        _hasColor = !string.IsNullOrWhiteSpace(c.Color);
+        _addingParent = false;
+        _showEditDialog = true;
+    }
+
+    private void OnPrioritySelected(string? value)
+    {
+        _edit.PriorityLevel = byte.TryParse(value, out var raw) && raw is >= 1 and <= 5 ? (CategoryPriority)raw : null;
+    }
+
+    private void OnDefaultKindSelected(string? value)
+    {
+        _edit.DefaultPurchaseKind = byte.TryParse(value, out var raw) && raw != 0 ? (PurchaseKind)raw : null;
+    }
+
+    private string EditParentKey
+    {
+        get => _edit.ParentCategoryId?.ToString() ?? "";
+        set => _edit.ParentCategoryId = int.TryParse(value, out var id) ? id : null;
+    }
+
+    // Sentinel value for the "create a new parent on the fly" option in the parent dropdown.
+    private const string NewParentKey = "__new_parent__";
+    private bool _addingParent;
+    private string _newParentName = "";
+
+    private void OnParentSelected(string? value)
+    {
+        if (value == NewParentKey)
+        {
+            // Reveal the inline name field; keep the current parent until the new one is created.
+            _addingParent = true;
+            _newParentName = "";
+            return;
+        }
+        _addingParent = false;
+        EditParentKey = value ?? "";
+    }
+
+    private async Task CreateParentAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newParentName))
+        {
+            ToastService.ShowWarning("Parent category name is required.");
+            return;
+        }
+        var parent = new Category
+        {
+            OwnerUserId = _userId,
+            Name = _newParentName.Trim(),
+            Color = "#888888",
+            ParentCategoryId = null
+        };
+        var newId = await CategoryRepo.UpsertAsync(parent);
+        ToastService.ShowSuccess($"Parent category '{parent.Name}' created.");
+        _addingParent = false;
+        _newParentName = "";
+        await LoadAsync();
+        // Select the freshly created category as the parent of the one being edited.
+        _edit.ParentCategoryId = newId;
+    }
+
+    private void CancelAddParent()
+    {
+        _addingParent = false;
+        _newParentName = "";
+    }
+
+    private void ResetForm()
+    {
+        _edit = new Category();
+        _colorValue = "#3b82f6";
+        _hasColor = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_edit.Name))
+        {
+            ToastService.ShowWarning("Category name is required.");
+            return;
+        }
+        _edit.OwnerUserId = _userId;
+        _edit.Color = _hasColor ? _colorValue : null;
+        await CategoryRepo.UpsertAsync(_edit);
+        ToastService.ShowSuccess("Category saved.");
+        _showEditDialog = false;
+        ResetForm();
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(Category c)
+    {
+        await CategoryRepo.DeleteAsync(c.CategoryId, _userId);
+        ToastService.ShowSuccess($"Deleted '{c.Name}'.");
+        if (_edit.CategoryId == c.CategoryId) ResetForm();
+        if (_selectedCategory?.CategoryId == c.CategoryId)
+        {
+            _selectedCategory = null;
+            _categoryTransactions = new();
+        }
+        await LoadAsync();
+    }
+
+    private IJSObjectReference? _pdfModule;
+
+    private CategorySummaryPdfModel BuildPdfModel()
+    {
+        var rows = _categories
+            .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(c => new CategorySummaryPdfRow(c.Name, c.CategoryTypeName, c.TransactionCount, c.Total))
+            .ToList();
+        var ownerName = _users.FirstOrDefault(u => u.UserId == _userId)?.FullName ?? "All categories";
+        return new CategorySummaryPdfModel(ownerName, rows);
+    }
+
+    private async Task<IJSObjectReference> PdfModuleAsync() =>
+        _pdfModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/pdf.js");
+
+    private async Task DownloadPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("downloadFromStream",
+            $"FinSight-Category-Summary-{DateTime.Now:yyyyMMdd}.pdf", streamRef);
+    }
+
+    private async Task OpenPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("openFromStream", streamRef);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_pdfModule is not null)
+        {
+            try { await _pdfModule.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+}

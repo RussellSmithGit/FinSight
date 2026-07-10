@@ -1,0 +1,205 @@
+.dash-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1rem;
+    margin-top: 0.5rem;
+}
+
+.dash-filter-actions {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-end;
+}
+
+.dash-cards {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    align-items: flex-start;
+    width: 100%;
+}
+
+.dash-card-col {
+    flex: 1 1 calc(50% - 0.5rem);
+    min-width: 0;
+}
+
+.dash-chart-row {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    align-items: stretch;
+}
+
+.dash-chart-col {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 1.5rem;
+}
+
+.dash-pie {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.dash-pie-cap {
+    font-weight: 600;
+    font-size: 0.8rem;
+    color: var(--neutral-foreground-hint);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.dash-table-col {
+    min-width: 0;
+}
+
+.dash-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.dash-filters-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    min-height: 28px;
+}
+
+.dash-card-actions {
+    display: flex;
+    gap: 0.25rem;
+}
+
+.dash-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--type-ramp-base-font-size);
+}
+
+.dash-table th,
+.dash-table td {
+    padding: 0.4rem 0.6rem;
+    text-align: left;
+    border-bottom: 1px solid var(--neutral-stroke-divider-rest);
+}
+
+.dash-table th.num,
+.dash-table td.num {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.dash-table th.chk,
+.dash-table td.chk {
+    width: 32px;
+    text-align: center;
+}
+
+.dash-table tbody tr:nth-child(even) {
+    background: var(--neutral-fill-stealth-hover);
+}
+
+.dash-table tbody tr:hover {
+    background: var(--neutral-fill-secondary-hover);
+}
+
+.dash-table th.sortable {
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+
+.dash-table th.sortable:hover {
+    color: var(--accent-foreground-rest);
+}
+
+.dash-owner-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.dash-card-off {
+    opacity: 0.55;
+}
+
+.dash-row-off td {
+    opacity: 0.45;
+}
+
+.dash-cat-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-right: 0.4rem;
+    vertical-align: middle;
+}
+
+.dash-table tfoot td {
+    font-weight: 600;
+    border-top: 2px solid var(--neutral-stroke-rest);
+    border-bottom: none;
+}
+
+.dash-card-footer {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.55rem 0.6rem 0;
+    margin-top: 0.4rem;
+    border-top: 2px solid var(--neutral-stroke-rest);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.dash-card-footer .dash-foot-label {
+    flex: 1 1 auto;
+}
+
+.dash-card-footer .num {
+    text-align: right;
+    white-space: nowrap;
+    min-width: 96px;
+}
+
+.dash-debit {
+    color: var(--error, #b3261e);
+}
+
+.dash-credit {
+    color: var(--success, #1f7a33);
+}
+
+.dash-table-wrap {
+    position: relative;
+    max-height: 460px;
+    overflow: auto;
+}
+
+.dash-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--neutral-layer-1);
+    opacity: 0.85;
+    z-index: 2;
+}
+
+.dash-empty {
+    padding: 1rem 0.6rem;
+    color: var(--neutral-foreground-hint);
+}

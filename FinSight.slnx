@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FinSight.Core/FinSight.Core.csproj" />
+    <Project Path="src/FinSight.Data/FinSight.Data.csproj" />
+    <Project Path="src/FinSight.Web/FinSight.Web.csproj" />
+  </Folder>
+</Solution>

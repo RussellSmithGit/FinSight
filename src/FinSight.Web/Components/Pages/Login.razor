@@ -1,0 +1,98 @@
+@page "/login"
+@attribute [AllowAnonymous]
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>Sign in · FinSight</PageTitle>
+
+<div class="login-wrap">
+    <div class="login-card">
+        <div class="login-logo-side">
+            <img class="login-logo" src="images/Logo.png" alt="FinSight" />
+        </div>
+        <div class="login-form-side">
+            <div class="login-title">Login</div>
+
+            @if (HasError)
+            {
+                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">
+                    Invalid username or password.
+                </FluentMessageBar>
+            }
+
+            @if (_passkeyError is not null)
+            {
+                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="true">
+                    @_passkeyError
+                </FluentMessageBar>
+            }
+
+            <form method="post" action="/auth/login" class="login-form">
+                <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                <label for="userName">Username</label>
+                <input id="userName" name="userName" class="login-input" autocomplete="username" required autofocus />
+
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password" class="login-input" autocomplete="current-password" required />
+
+                <button type="submit" class="login-btn">Sign in</button>
+            </form>
+
+            <div class="login-passkey">
+                <button type="button" class="login-btn login-btn--secondary"
+                        disabled="@_passkeyBusy" @onclick="SignInWithPasskeyAsync">
+                    @(_passkeyBusy ? "Waiting for passkey…" : "Sign in with a passkey")
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    private string? Error { get; set; }
+
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    private string? ReturnUrl { get; set; }
+
+    private bool HasError => Error == "1";
+
+    private IJSObjectReference? _module;
+    private bool _passkeyBusy;
+    private string? _passkeyError;
+
+    private async Task<IJSObjectReference> ModuleAsync()
+        => _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/passkey.js");
+
+    private async Task SignInWithPasskeyAsync()
+    {
+        _passkeyError = null;
+        _passkeyBusy = true;
+        try
+        {
+            var module = await ModuleAsync();
+            var redirect = await module.InvokeAsync<string>("login", ReturnUrl);
+            Navigation.NavigateTo(redirect, forceLoad: true);
+        }
+        catch (Exception ex)
+        {
+            _passkeyError = ExtractMessage(ex);
+            _passkeyBusy = false;
+        }
+    }
+
+    private static string ExtractMessage(Exception ex)
+        => ex is JSException
+            ? "Passkey sign-in was cancelled or no passkey is available on this device."
+            : "Passkey sign-in failed. Please try again or use your password.";
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is not null)
+        {
+            try { await _module.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+}

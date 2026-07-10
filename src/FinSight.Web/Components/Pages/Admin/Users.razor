@@ -1,0 +1,298 @@
+@page "/admin/users"
+@attribute [Authorize(Roles = "Administrator")]
+@inject IUserRepository UserRepo
+@inject ISecurityRepository Security
+@inject ITransactionRepository TransactionRepo
+@inject AuthenticationStateProvider AuthState
+@inject IToastService ToastService
+
+<PageTitle>User Admin · FinSight</PageTitle>
+
+<h1>Users</h1>
+
+@if (_users is null || _levels is null)
+{
+    <Splash Message="Loading users..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="24" VerticalAlignment="VerticalAlignment.Top">
+        <div style="flex:1; min-width:420px;">
+            <FluentLabel Typo="Typography.H5">Existing users</FluentLabel>
+            <FluentDataGrid Items="_users.AsQueryable()" TGridItem="AppUser" Pagination="_pagination" Loading="_loading"
+                            RowClass="@SelectedRowClass" OnRowClick="@(e => { if (e.Item is not null) return SelectUserAsync(e.Item); return Task.CompletedTask; })" Style="margin-top:0.5rem;">
+                <LoadingContent>
+                    <GridWait />
+                </LoadingContent>
+                <ChildContent>
+                <TemplateColumn Title="Actions" Width="110px">
+                    <FluentButton Appearance="Appearance.Stealth" Title="View linked transactions"
+                                  IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ReceiptMoney())"
+                                  OnClick="@(() => SelectUserAsync(context))" />
+                    <FluentButton Appearance="Appearance.Stealth" Title="Delete user"
+                                  IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Delete())"
+                                  Disabled="@(context.UserId == _currentUserId)"
+                                  OnClick="@(() => BeginDelete(context))" />
+                </TemplateColumn>
+                <PropertyColumn Property="@(u => u.UserName)" Title="Username" Sortable="true" />
+                <PropertyColumn Property="@(u => u.FullName)" Title="Full name" Sortable="true" />
+                <PropertyColumn Property="@(u => u.Email)" Title="Email" />
+                <PropertyColumn Property="@(u => u.DateOfBirth)" Title="DOB" Format="yyyy-MM-dd" Width="120px" />
+                <PropertyColumn Property="@(u => u.IsActive)" Title="Active" Width="90px" />
+                </ChildContent>
+            </FluentDataGrid>
+            <FluentPaginator State="_pagination" Style="margin-top:0.5rem;" />
+        </div>
+
+        <FluentCard Class="user-add-card">
+            <FluentLabel Typo="Typography.H5">Add user</FluentLabel>
+            <div class="user-field"><FluentTextField @bind-Value="_new.UserName" Label="Username" /></div>
+            <div class="user-field"><FluentTextField @bind-Value="_new.FullName" Label="Full name" /></div>
+            <div class="user-field"><FluentTextField @bind-Value="_new.Email" Label="Email" /></div>
+            <div class="user-field">
+                <FluentDatePicker @bind-Value="_new.DateOfBirth" Label="Date of birth" />
+            </div>
+            <div class="user-field">
+                <FluentTextField @bind-Value="_password" Label="Temporary password" TextFieldType="TextFieldType.Password" />
+            </div>
+            <div class="user-field">
+                <FluentSelect TOption="string" Label="Security level" @bind-Value="_levelKey" Width="100%">
+                    <FluentOption Value="">— None —</FluentOption>
+                    @foreach (var level in _levels)
+                    {
+                        <FluentOption Value="@level.SecurityLevelId.ToString()">@level.Name</FluentOption>
+                    }
+                </FluentSelect>
+            </div>
+            <FluentButton Appearance="Appearance.Accent" OnClick="CreateAsync" Style="margin-top:0.75rem;">
+                Create user
+            </FluentButton>
+        </FluentCard>
+    </FluentStack>
+
+    @if (_selectedUser is not null)
+    {
+        <FluentCard Class="user-tx-card">
+            <FluentStack Orientation="Orientation.Horizontal" HorizontalAlignment="HorizontalAlignment.SpaceBetween"
+                         VerticalAlignment="VerticalAlignment.Center">
+                <FluentLabel Typo="Typography.H5">
+                    Transactions linked to @_selectedUser.FullName
+                    <span class="user-tx-count">(@(_selectedTransactions?.Count ?? 0))</span>
+                </FluentLabel>
+                <FluentButton Appearance="Appearance.Stealth" Title="Close"
+                              IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Dismiss())"
+                              OnClick="ClearSelection" />
+            </FluentStack>
+
+            <div class="user-dob-edit" style="display:flex; align-items:flex-end; gap:0.75rem; margin:0.5rem 0 0.75rem;">
+                <FluentDatePicker @bind-Value="_editDob" Label="Date of birth" />
+                <FluentButton Appearance="Appearance.Accent" OnClick="SaveDobAsync">Save date of birth</FluentButton>
+            </div>
+
+            @if (_confirmingDelete)
+            {
+                <div class="user-delete-confirm">
+                    <FluentIcon Value="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Warning())" Color="Color.Warning" />
+                    <span>
+                        Delete <strong>@_selectedUser.UserName</strong>? Their credentials and security levels are removed,
+                        and the @(_selectedTransactions?.Count ?? 0) linked transaction(s) above are reset to "None".
+                    </span>
+                    <FluentButton Appearance="Appearance.Accent" OnClick="ConfirmDeleteAsync">Delete user</FluentButton>
+                    <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => _confirmingDelete = false)">Cancel</FluentButton>
+                </div>
+            }
+            else
+            {
+                <FluentButton Appearance="Appearance.Stealth" Style="margin:0.25rem 0 0.5rem;"
+                              Disabled="@(_selectedUser.UserId == _currentUserId)"
+                              IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Delete())"
+                              OnClick="@(() => _confirmingDelete = true)">
+                    Delete @_selectedUser.UserName
+                </FluentButton>
+                @if (_selectedUser.UserId == _currentUserId)
+                {
+                    <FluentLabel Typo="Typography.Body" Color="Color.Disabled">You cannot delete your own account.</FluentLabel>
+                }
+            }
+
+            @if (_loadingTransactions)
+            {
+                <GridWait />
+            }
+            else if (_selectedTransactions is { Count: > 0 })
+            {
+                <FluentDataGrid Items="_selectedTransactions.AsQueryable()" TGridItem="Transaction"
+                                Pagination="_txPagination" Style="margin-top:0.5rem;">
+                    <PropertyColumn Property="@(t => t.PostedDate)" Title="Date" Format="yyyy-MM-dd" Sortable="true" Width="120px" />
+                    <PropertyColumn Property="@(t => t.Description)" Title="Description" Sortable="true" />
+                    <PropertyColumn Property="@(t => t.CategoryName)" Title="Category" Width="160px" />
+                    <PropertyColumn Property="@(t => t.AccountName)" Title="Account" Width="160px" />
+                    <TemplateColumn Title="Type" Width="120px">@TransactionLabels.FrequencyLabel(context.PurchaseKind)</TemplateColumn>
+                    <PropertyColumn Property="@(t => t.Amount)" Title="Amount" Format="C2" Align="Align.End" Sortable="true" Width="120px" />
+                </FluentDataGrid>
+                <FluentPaginator State="_txPagination" Style="margin-top:0.5rem;" />
+            }
+            else
+            {
+                <FluentLabel Typo="Typography.Body" Style="margin-top:0.5rem;">No transactions are linked to this user.</FluentLabel>
+            }
+        </FluentCard>
+    }
+}
+
+@code {
+    private List<AppUser>? _users;
+    private List<SecurityLevel>? _levels;
+
+    private AppUser _new = new();
+    private string _password = "";
+    private string _levelKey = "";
+
+    private int _currentUserId;
+    private AppUser? _selectedUser;
+    private DateTime? _editDob;
+    private List<Transaction>? _selectedTransactions;
+    private bool _loadingTransactions;
+    private bool _confirmingDelete;
+
+    private readonly PaginationState _pagination = new() { ItemsPerPage = 10 };
+    private readonly PaginationState _txPagination = new() { ItemsPerPage = 10 };
+    private bool _loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        int.TryParse(idClaim, out _currentUserId);
+
+        _levels = (await Security.GetSecurityLevelsAsync()).ToList();
+        await LoadUsersAsync();
+    }
+
+    private async Task LoadUsersAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+        try
+        {
+            _users = (await UserRepo.GetAllAsync()).ToList();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private string SelectedRowClass(AppUser user) =>
+        _selectedUser is not null && user.UserId == _selectedUser.UserId ? "user-row-selected" : "";
+
+    private async Task SelectUserAsync(AppUser user)
+    {
+        _selectedUser = user;
+        _editDob = user.DateOfBirth;
+        _confirmingDelete = false;
+        _loadingTransactions = true;
+        _selectedTransactions = null;
+        StateHasChanged();
+        try
+        {
+            _selectedTransactions = (await TransactionRepo.GetByForUserAsync(user.UserId)).ToList();
+        }
+        finally
+        {
+            _loadingTransactions = false;
+        }
+    }
+
+    private void ClearSelection()
+    {
+        _selectedUser = null;
+        _selectedTransactions = null;
+        _confirmingDelete = false;
+    }
+
+    private async Task SaveDobAsync()
+    {
+        if (_selectedUser is null)
+        {
+            return;
+        }
+
+        var ok = await UserRepo.UpdateDateOfBirthAsync(_selectedUser.UserId, _editDob);
+        if (ok)
+        {
+            _selectedUser.DateOfBirth = _editDob;
+            ToastService.ShowSuccess($"Updated date of birth for '{_selectedUser.UserName}'.");
+            await LoadUsersAsync();
+        }
+        else
+        {
+            ToastService.ShowError("Could not update the date of birth.");
+        }
+    }
+
+    private async Task BeginDelete(AppUser user)
+    {
+        await SelectUserAsync(user);
+        _confirmingDelete = true;
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_selectedUser is null)
+        {
+            return;
+        }
+
+        var name = _selectedUser.UserName;
+        var result = await UserRepo.DeleteAsync(_selectedUser.UserId);
+        switch (result)
+        {
+            case UserDeleteResult.Deleted:
+                ToastService.ShowSuccess($"Deleted user '{name}'.");
+                ClearSelection();
+                await LoadUsersAsync();
+                break;
+            case UserDeleteResult.OwnsData:
+                ToastService.ShowError($"'{name}' owns accounts or categories and can't be deleted. Remove that data first.");
+                _confirmingDelete = false;
+                break;
+            case UserDeleteResult.NotFound:
+                ToastService.ShowWarning($"User '{name}' no longer exists.");
+                ClearSelection();
+                await LoadUsersAsync();
+                break;
+            default:
+                ToastService.ShowError($"Could not delete user '{name}'.");
+                _confirmingDelete = false;
+                break;
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_new.UserName) ||
+            string.IsNullOrWhiteSpace(_new.FullName) ||
+            string.IsNullOrWhiteSpace(_password))
+        {
+            ToastService.ShowWarning("Username, full name and a temporary password are required.");
+            return;
+        }
+
+        int? levelId = int.TryParse(_levelKey, out var id) ? id : null;
+        var newId = await UserRepo.CreateAsync(_new.UserName.Trim(), _new.FullName.Trim(),
+            _new.Email?.Trim() ?? string.Empty, _password, levelId, _new.DateOfBirth);
+
+        if (newId is null)
+        {
+            ToastService.ShowError($"A user named '{_new.UserName}' already exists.");
+            return;
+        }
+
+        ToastService.ShowSuccess($"Created user '{_new.UserName}'.");
+        _new = new();
+        _password = "";
+        _levelKey = "";
+        await LoadUsersAsync();
+    }
+}

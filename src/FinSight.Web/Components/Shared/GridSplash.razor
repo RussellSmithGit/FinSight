@@ -1,0 +1,10 @@
+@* Branded "please wait" splash shown inside a FluentDataGrid via its LoadingContent. *@
+<div class="grid-splash">
+    <img class="grid-splash__logo" src="images/Logo.png" alt="FinSight" />
+    <FluentProgressRing />
+    <span class="grid-splash__msg">@Message</span>
+</div>
+
+@code {
+    [Parameter] public string Message { get; set; } = "Please wait…";
+}

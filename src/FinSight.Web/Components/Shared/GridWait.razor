@@ -1,0 +1,9 @@
+@* Inline "please wait" indicator shown inside a FluentDataGrid via its LoadingContent. *@
+<div class="grid-wait">
+    <FluentProgressRing />
+    <span class="grid-wait__msg">@Message</span>
+</div>
+
+@code {
+    [Parameter] public string Message { get; set; } = "Please wait…";
+}

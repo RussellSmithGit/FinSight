@@ -1,0 +1,143 @@
+.asset-page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.asset-toolbar {
+    display: flex;
+    gap: 8px;
+}
+
+.asset-filter-bar {
+    display: flex;
+    align-items: end;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin: 0.75rem 0 0.5rem;
+}
+
+.asset-type-group {
+    margin-top: 1rem;
+}
+
+.asset-type-group-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--neutral-stroke-divider, #e0e0e0);
+    padding-bottom: 4px;
+}
+
+.asset-type-group-name {
+    font-weight: 600;
+}
+
+.asset-type-group-meta {
+    color: var(--neutral-foreground-hint, #666);
+    font-size: 0.85rem;
+}
+
+.asset-field {
+    margin-top: 0.75rem;
+}
+
+.asset-new-type {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+.asset-stock-valuation {
+    display: grid;
+    grid-template-columns: max-content max-content max-content;
+    gap: 10px;
+    align-items: end;
+    justify-content: start;
+}
+
+.asset-stock-field {
+    width: max-content;
+}
+
+.asset-date-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.asset-share-row {
+    display: flex;
+    gap: 12px;
+    align-items: end;
+    flex-wrap: wrap;
+}
+
+.asset-share-field {
+    width: max-content;
+}
+
+.asset-calc-note {
+    margin-top: 0.5rem;
+    color: var(--neutral-foreground-hint, #666);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.asset-pie-wrap {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+
+.asset-pie {
+    width: 200px;
+    height: 200px;
+    flex: 0 0 auto;
+}
+
+.asset-pie path {
+    stroke: var(--neutral-layer-1, #fff);
+    stroke-width: 0.01;
+}
+
+.asset-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.asset-legend-item {
+    display: grid;
+    grid-template-columns: 16px 160px auto auto;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.92rem;
+}
+
+.asset-legend-amt {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.asset-legend-val {
+    font-variant-numeric: tabular-nums;
+    color: var(--neutral-foreground-hint, #888);
+    text-align: right;
+}
+
+.asset-swatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    margin-right: 6px;
+    vertical-align: middle;
+}

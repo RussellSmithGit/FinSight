@@ -1,0 +1,1817 @@
+@page "/reports/annual"
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject ICategoryRepository CategoryRepo
+@inject ITransactionRepository TransactionRepo
+@inject IUserRepository UserRepo
+@inject IEstimateCustomEntryRepository CustomEntryRepo
+@inject AuthenticationStateProvider AuthState
+@inject AnnualEstimatePdfService Pdf
+@inject IJSRuntime JS
+@inject IToastService ToastService
+
+<PageTitle>Annual Estimate · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.ReportsAnnual">
+<div class="ae-page-head">
+    <h1>Annual Estimate</h1>
+    @if (_userId != 0 && !_loading)
+    {
+        <div class="ae-toolbar">
+            <FluentButton Appearance="Appearance.Neutral" OnClick="OpenPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open PDF</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" OnClick="DownloadPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ArrowDownload())">Download PDF</FluentButton>
+        </div>
+    }
+</div>
+
+@if (_userId == 0)
+{
+    <Splash Message="Loading report..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="16">
+
+    @* ---------------------------------------------------------------- Filters *@
+    <FluentCard>
+        <div class="ae-card-header">
+            <FluentLabel Typo="Typography.H5">Filters</FluentLabel>
+            <FluentButton Appearance="Appearance.Stealth"
+                          Title="@(_filtersExpanded ? "Collapse filters" : "Expand filters")"
+                          OnClick="() => _filtersExpanded = !_filtersExpanded"
+                          IconStart="@(_filtersExpanded
+                              ? (Icon)new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronUp()
+                              : new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronDown())" />
+        </div>
+        @if (_filtersExpanded)
+        {
+            <div class="ae-filters">
+                <FluentSelect TOption="string" Label="Period" Value="@_periodKey"
+                              ValueChanged="@OnPeriodChangedAsync" Width="240px" Height="320px">
+                    <FluentOption Value="ytd">Year to date (@DateTime.Today.Year)</FluentOption>
+                    @foreach (var y in YearOptions())
+                    {
+                        <FluentOption @key="y" Value="@($"y:{y}")">@y (full year)</FluentOption>
+                    }
+                </FluentSelect>
+
+                <FluentSelect TOption="string" Label="For (whom)" @bind-Value="_forKey"
+                              @bind-Value:after="OnForFilterChangedAsync" Width="240px" Height="320px">
+                    <FluentOption Value="">(Everyone — full total)</FluentOption>
+                    @foreach (var u in _users)
+                    {
+                        <FluentOption Value="@($"u:{u.UserId}")">@u.FullName</FluentOption>
+                    }
+                    <FluentOption Value="none">(Not set)</FluentOption>
+                </FluentSelect>
+
+                <div class="ae-bucket-filter">
+                    <div class="ae-bucket-head">
+                        <span class="ae-bucket-title">Include buckets</span>
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="() => SetAllBuckets(true)">All</FluentButton>
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="() => SetAllBuckets(false)">None</FluentButton>
+                    </div>
+                    <div class="ae-bucket-list">
+                        @foreach (var b in BucketOrder)
+                        {
+                            <FluentCheckbox Label="@BucketLabel(b)"
+                                            Value="@_bucketIncluded[b]"
+                                            ValueChanged="@((bool v) => SetBucketIncluded(b, v))" />
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    </FluentCard>
+
+    @if (_loading)
+    {
+        <FluentCard><GridWait /></FluentCard>
+    }
+    else
+    {
+        var cats = BuildCategoryRows();
+        var buckets = BuildBucketRows(cats);
+        var monthsLabel = PeriodLabel();
+        var income = BuildIncomeRows();
+
+        @* ---------------------------------------------------------------- Pies *@
+        <FluentCard>
+            <div class="ae-breakdown">
+                <div class="ae-breakdown-col">
+                    <FluentLabel Typo="Typography.H5">Priority breakdown</FluentLabel>
+                    <span class="ae-muted">Annual estimate share by priority · @monthsLabel</span>
+                    @{
+                        var slices = BuildPieSlices(buckets);
+                    }
+                    @if (slices.Count == 0)
+                    {
+                        <p class="ae-muted">No data for the selected filters.</p>
+                    }
+                    else
+                    {
+                        <div class="ae-pie-wrap">
+                            <svg class="ae-pie" viewBox="-1.05 -1.05 2.1 2.1" role="img" aria-label="Priority breakdown pie chart">
+                                @foreach (var s in slices)
+                                {
+                                    <path d="@s.Path" fill="@s.Color"></path>
+                                }
+                            </svg>
+                            <div class="ae-legend">
+                                @foreach (var s in slices)
+                                {
+                                    <div class="ae-legend-item">
+                                        <span class="ae-swatch" style="background:@s.Color"></span>
+                                        <span class="ae-legend-label">@s.Label</span>
+                                        <span class="ae-legend-val">@s.Percent.ToString("P1")</span>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="ae-breakdown-col">
+                    <FluentLabel Typo="Typography.H5">Income breakdown</FluentLabel>
+                    <span class="ae-muted">Annual income share by source · @monthsLabel</span>
+                    @{
+                        var incomeSlices = BuildIncomePieSlices(income);
+                    }
+                    @if (income.Count == 0 && _customIncome.Count == 0)
+                    {
+                        <p class="ae-muted">No income for the selected filters.</p>
+                    }
+                    else
+                    {
+                        <div class="ae-pie-wrap ae-pie-wrap-tight">
+                            <svg class="ae-pie ae-pie-sm" viewBox="-1.05 -1.05 2.1 2.1" role="img" aria-label="Income breakdown pie chart">
+                                @foreach (var s in incomeSlices)
+                                {
+                                    <path d="@s.Path" fill="@s.Color"></path>
+                                }
+                            </svg>
+                            <table class="ae-table ae-income-table">
+                                <thead>
+                                    <tr>
+                                        <th class="ae-left">Source</th>
+                                        <th class="ae-num">Annual</th>
+                                        <th class="ae-num">%</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @{ var incomeTotal = income.Sum(r => r.Annual) + _customIncome.Sum(CustomIncomeWeighted); }
+                                    @foreach (var r in income)
+                                    {
+                                        <tr>
+                                            <td class="ae-left"><span class="ae-swatch" style="background:@r.Color"></span>@r.CategoryName</td>
+                                            <td class="ae-num">@r.Annual.ToString("C2")</td>
+                                            <td class="ae-num">@((incomeTotal != 0m ? r.Annual / incomeTotal : 0m).ToString("P1"))</td>
+                                        </tr>
+                                    }
+                                    @foreach (var c in _customIncome.Where(CustomVisible))
+                                    {
+                                        var amt = CustomIncomeWeighted(c);
+                                        <tr class="ae-row-custom" @key="c.Id">
+                                            <td class="ae-left">
+                                                <button type="button" class="ae-custom-remove" title="Remove"
+                                                        @onclick="() => RemoveCustomIncome(c.Id)">×</button>
+                                                <span class="ae-swatch ae-swatch-manual"></span>@c.Description
+                                                @{ var incNote = CustomForNote(c.ForKind, c.ForUserId); }
+                                                @if (!string.IsNullOrEmpty(incNote))
+                                                {
+                                                    <span class="ae-muted">(@incNote)</span>
+                                                }
+                                            </td>
+                                            <td class="ae-num">@amt.ToString("C2")</td>
+                                            <td class="ae-num">@((incomeTotal != 0m ? amt / incomeTotal : 0m).ToString("P1"))</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                                <tfoot>
+                                    <tr>
+                                        <td class="ae-left">Total income</td>
+                                        <td class="ae-num">@((income.Sum(r => r.Annual) + _customIncome.Sum(CustomIncomeWeighted)).ToString("C2"))</td>
+                                        <td class="ae-num"></td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    }
+                </div>
+            </div>
+        </FluentCard>
+
+        @* ---------------------------------------------------------------- Priority grid *@
+        <FluentCard>
+            <FluentLabel Typo="Typography.H5">Estimate by priority</FluentLabel>
+            @{
+                var totalExpMonthly = buckets.Sum(b => b.Monthly);
+                var totalExpAnnual = buckets.Sum(b => b.Annual);
+                var totalIncMonthly = income.Sum(r => r.Monthly) + _customIncome.Sum(CustomIncomeWeighted) / 12m;
+                var totalIncAnnual = income.Sum(r => r.Annual) + _customIncome.Sum(CustomIncomeWeighted);
+                var deltaMonthly = totalIncMonthly + totalExpMonthly;
+                var deltaAnnual = totalIncAnnual + totalExpAnnual;
+                var customAnnualMag = _customExpenses.Sum(CustomExpenseWeighted);
+                var customMonthlyMag = customAnnualMag / 12m;
+                var transferRows = BuildTransferRows();
+                var transferExpAnnual = transferRows.Where(r => r.Direction == "Expense").Sum(r => r.Annual);
+                var transferIncAnnual = transferRows.Where(r => r.Direction == "Income").Sum(r => r.Annual);
+                var netMonthly = deltaMonthly - customMonthlyMag - transferExpAnnual / 12m + transferIncAnnual / 12m;
+                var netAnnual = deltaAnnual - customAnnualMag - transferExpAnnual + transferIncAnnual;
+            }
+            @if (buckets.Count == 0 && income.Count == 0 && _customExpenses.Count == 0 && _customIncome.Count == 0 && _customTransfers.Count == 0 && transferRows.Count == 0)
+            {
+                <p class="ae-muted">No data for the selected filters.</p>
+            }
+            else
+            {
+                <table class="ae-table">
+                    <thead>
+                        <tr>
+                            <th class="ae-left">Priority</th>
+                            <th class="ae-num">Monthly Estimate</th>
+                            <th class="ae-num">Annual Estimate</th>
+                            <th class="ae-num">Running Total (annual)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @{ decimal running = 0m; }
+                        @foreach (var b in buckets)
+                        {
+                            running += b.Annual;
+                            <tr>
+                                <td class="ae-left"><span class="ae-swatch" style="background:@BucketColor(b.Bucket)"></span>@BucketLabel(b.Bucket)</td>
+                                <td class="ae-num">@b.Monthly.ToString("C2")</td>
+                                <td class="ae-num">@b.Annual.ToString("C2")</td>
+                                <td class="ae-num">@running.ToString("C2")</td>
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr class="ae-row-expense-total">
+                            <td class="ae-left">Total expenses</td>
+                            <td class="ae-num">@totalExpMonthly.ToString("C2")</td>
+                            <td class="ae-num">@totalExpAnnual.ToString("C2")</td>
+                            <td class="ae-num">@totalExpAnnual.ToString("C2")</td>
+                        </tr>
+                        <tr class="ae-row-income">
+                            <td class="ae-left">Total income</td>
+                            <td class="ae-num">@totalIncMonthly.ToString("C2")</td>
+                            <td class="ae-num">@totalIncAnnual.ToString("C2")</td>
+                            <td class="ae-num"></td>
+                        </tr>
+                        @foreach (var c in _customExpenses.Where(CustomVisible))
+                        {
+                            var amt = CustomExpenseWeighted(c);
+                            <tr class="ae-row-custom" @key="c.Id">
+                                <td class="ae-left">
+                                    <button type="button" class="ae-custom-remove" title="Remove"
+                                            @onclick="() => RemoveCustomExpense(c.Id)">×</button>
+                                    <span class="ae-swatch" style="background:@BucketColor(c.Bucket)"></span>@c.Description
+                                    @{ var expNote = CustomForNote(c.ForKind, c.ForUserId); }
+                                    @if (!string.IsNullOrEmpty(expNote))
+                                    {
+                                        <span class="ae-muted">(@expNote)</span>
+                                    }
+                                </td>
+                                <td class="ae-num">@((-amt / 12m).ToString("C2"))</td>
+                                <td class="ae-num">@((-amt).ToString("C2"))</td>
+                                <td class="ae-num"></td>
+                            </tr>
+                        }
+                        @foreach (var t in transferRows)
+                        {
+                            var signed = t.Direction == "Expense" ? -t.Annual : t.Annual;
+                            <tr class="ae-row-transfer" @key="(t.CustomId ?? Guid.Empty, t.CategoryName, t.Direction)">
+                                <td class="ae-left">
+                                    @if (t.CustomId is Guid tid)
+                                    {
+                                        <button type="button" class="ae-custom-remove" title="Remove"
+                                                @onclick="() => RemoveCustomTransfer(tid)">×</button>
+                                    }
+                                    <span class="ae-swatch ae-swatch-transfer"></span>
+                                    Transfer @(t.Direction == "Expense" ? "out" : "in"): @t.CategoryName
+                                    <span class="ae-muted">(@t.FromName &#8594; @t.ToName)</span>
+                                </td>
+                                <td class="ae-num">@((signed / 12m).ToString("C2"))</td>
+                                <td class="ae-num">@signed.ToString("C2")</td>
+                                <td class="ae-num"></td>
+                            </tr>
+                        }
+                        <tr class="ae-row-net">
+                            <td class="ae-left">Total net</td>
+                            <td class="ae-num">@netMonthly.ToString("C2")</td>
+                            <td class="ae-num">@netAnnual.ToString("C2")</td>
+                            <td class="ae-num"></td>
+                        </tr>
+                    </tfoot>
+                </table>
+
+                <div class="ae-custom-form">
+                    <FluentButton Appearance="Appearance.Accent" OnClick="OpenAddDialog"
+                                  IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Add())">Add income / expense</FluentButton>
+                </div>
+                <span class="ae-muted">Income/expense entries are saved and reused. Assign one to a person to have it appear only when that person is selected.</span>
+            }
+        </FluentCard>
+
+        @* ---------------------------------------------------------------- Add income/expense dialog *@
+        @if (_showAddDialog)
+        {
+            <FluentDialog Modal="true" TrapFocus="true" aria-label="Add income or expense">
+                <FluentDialogHeader>
+                    <FluentLabel Typo="Typography.PaneHeader">Add income / expense</FluentLabel>
+                </FluentDialogHeader>
+                <FluentDialogBody>
+                    <div class="ae-dialog-form">
+                        <FluentRadioGroup Name="addKind" @bind-Value="_addKind" Orientation="Orientation.Horizontal">
+                            <FluentRadio Value="@("expense")">Expense</FluentRadio>
+                            <FluentRadio Value="@("income")">Income</FluentRadio>
+                            <FluentRadio Value="@("transfer")">Transfer</FluentRadio>
+                        </FluentRadioGroup>
+                        <FluentTextField @bind-Value="_newCustomDesc" Label="Description" Style="width:100%;" />
+                        <FluentNumberField TValue="decimal?" @bind-Value="_newCustomAmount" Placeholder="0.00" Label="Annual amount" Style="width:100%;" />
+                        @if (_addKind == "transfer")
+                        {
+                            <FluentSelect TOption="string" @bind-Value="_newCustomFromKey" Label="From" Width="100%" Height="320px">
+                                <FluentOption Value="none">External</FluentOption>
+                                @foreach (var u in _users)
+                                {
+                                    <FluentOption Value="@($"u:{u.UserId}")">@u.FullName</FluentOption>
+                                }
+                            </FluentSelect>
+                            <FluentSelect TOption="string" @bind-Value="_newCustomToKey" Label="To" Width="100%" Height="320px">
+                                <FluentOption Value="none">External</FluentOption>
+                                @foreach (var u in _users)
+                                {
+                                    <FluentOption Value="@($"u:{u.UserId}")">@u.FullName</FluentOption>
+                                }
+                            </FluentSelect>
+                        }
+                        else
+                        {
+                            <FluentSelect TOption="string" @bind-Value="_newCustomForKey" Label="For (whom)" Width="100%" Height="320px">
+                                <FluentOption Value="all">Everyone</FluentOption>
+                                <FluentOption Value="both">Both</FluentOption>
+                                <FluentOption Value="5050">50/50</FluentOption>
+                                @foreach (var u in _users)
+                                {
+                                    <FluentOption Value="@($"u:{u.UserId}")">@u.FullName</FluentOption>
+                                }
+                                <FluentOption Value="none">None</FluentOption>
+                            </FluentSelect>
+                        }
+                        @if (_addKind == "expense")
+                        {
+                            <FluentSelect TOption="string" @bind-Value="_newCustomBucketKey" Label="Priority" Width="100%" Height="320px">
+                                @foreach (var b in BucketOrder)
+                                {
+                                    <FluentOption Value="@(((int)b).ToString())">@BucketLabel(b)</FluentOption>
+                                }
+                            </FluentSelect>
+                        }
+                    </div>
+                </FluentDialogBody>
+                <FluentDialogFooter>
+                    <FluentButton Appearance="Appearance.Accent" OnClick="AddCustomEntry">Add</FluentButton>
+                    <FluentButton Appearance="Appearance.Neutral" OnClick="CloseAddDialog">Cancel</FluentButton>
+                </FluentDialogFooter>
+            </FluentDialog>
+        }
+
+        @* ---------------------------------------------------------------- Category grid *@
+        <FluentCard>
+            <FluentLabel Typo="Typography.H5">Categories</FluentLabel>
+            @{
+                var rows = ApplyCategorySort(cats);
+            }
+            @if (rows.Count == 0)
+            {
+                <p class="ae-muted">No categories match the selected filters.</p>
+            }
+            else
+            {
+                <table class="ae-table">
+                    <thead>
+                        <tr>
+                            <th class="ae-left ae-expand-col"></th>
+                            <th class="ae-left ae-sortable" @onclick='() => SetSort("category")'><span>Category</span>@SortIndicator("category")</th>
+                            <th class="ae-left ae-sortable" @onclick='() => SetSort("priority")'><span>Priority</span>@SortIndicator("priority")</th>
+                            <th class="ae-num ae-sortable" @onclick='() => SetSort("txns")'><span>Total Transactions</span>@SortIndicator("txns")</th>
+                            <th class="ae-num ae-sortable" @onclick='() => SetSort("total")'><span>Total Amount</span>@SortIndicator("total")</th>
+                            <th class="ae-num ae-sortable" @onclick='() => SetSort("monthly")'><span>Monthly Average</span>@SortIndicator("monthly")</th>
+                            <th class="ae-num ae-sortable" @onclick='() => SetSort("annual")'><span>Annual Average</span>@SortIndicator("annual")</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in rows)
+                        {
+                            var cid = r.CategoryId ?? 0;
+                            var expanded = _expanded.Contains(cid);
+                            <tr>
+                                <td class="ae-left ae-expand-col">
+                                    <button type="button" class="ae-expand-btn" title="@(expanded ? "Collapse" : "Expand")"
+                                            @onclick="() => ToggleExpandAsync(cid)">@(expanded ? "▾" : "▸")</button>
+                                </td>
+                                <td class="ae-left">@r.CategoryName</td>
+                                <td class="ae-left"><span class="ae-swatch" style="background:@BucketColor(r.Bucket)"></span>@BucketLabel(r.Bucket)</td>
+                                <td class="ae-num">@r.TxnCount</td>
+                                <td class="ae-num">@r.TotalAmount.ToString("C2")</td>
+                                <td class="ae-num">@r.Monthly.ToString("C2")</td>
+                                <td class="ae-num">@r.Annual.ToString("C2")</td>
+                            </tr>
+                            @if (expanded)
+                            {
+                                <tr class="ae-subrow">
+                                    <td colspan="7">
+                                        @if (!_catTxns.TryGetValue(cid, out var txns))
+                                        {
+                                            <span class="ae-muted">Loading transactions…</span>
+                                        }
+                                        else if (txns.Count == 0)
+                                        {
+                                            <span class="ae-muted">No transactions for this category in @_periodYear.</span>
+                                        }
+                                        else
+                                        {
+                                            <table class="ae-subtable">
+                                                <thead>
+                                                    <tr>
+                                                        <th class="ae-left">Date</th>
+                                                        <th class="ae-left">Description</th>
+                                                        <th class="ae-num">Amount</th>
+                                                        <th class="ae-left">Type</th>
+                                                        <th class="ae-left">For</th>
+                                                        <th class="ae-left">Category</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    @foreach (var tx in txns)
+                                                    {
+                                                        <tr @key="tx.TransactionId">
+                                                            <td class="ae-left">@tx.PostedDate.ToString("yyyy-MM-dd")</td>
+                                                            <td class="ae-left">@tx.Description</td>
+                                                            <td class="ae-num">@tx.Amount.ToString("C2")</td>
+                                                            <td class="ae-left">
+                                                                @if (IsEditing(tx.TransactionId, "type"))
+                                                                {
+                                                                    <select @ref="_editSelectRef" class="ae-inline-select"
+                                                                            value="@(((byte)tx.PurchaseKind).ToString())"
+                                                                            @onchange="@(e => CommitTypeAsync(tx, e))" @onblur="EndEdit">
+                                                                        @foreach (var pk in PurchaseKinds)
+                                                                        {
+                                                                            <option value="@(((byte)pk).ToString())">@PurchaseKindLabel(pk)</option>
+                                                                        }
+                                                                    </select>
+                                                                }
+                                                                else
+                                                                {
+                                                                    <button type="button" class="ae-inline-display"
+                                                                            @onclick="@(() => BeginEdit(tx.TransactionId, "type"))">@PurchaseKindLabel(tx.PurchaseKind)</button>
+                                                                }
+                                                            </td>
+                                                            <td class="ae-left">
+                                                                @if (IsEditing(tx.TransactionId, "for"))
+                                                                {
+                                                                    <select @ref="_editSelectRef" class="ae-inline-select"
+                                                                            value="@ForValue(tx)"
+                                                                            @onchange="@(e => CommitForAsync(tx, e))" @onblur="EndEdit">
+                                                                        <option value="none">None</option>
+                                                                        <option value="all">All</option>
+                                                                        <option value="both">Both</option>
+                                                                        <option value="5050">50/50</option>
+                                                                        @foreach (var u in _users)
+                                                                        {
+                                                                            <option value="@u.UserId.ToString()">@u.FullName</option>
+                                                                        }
+                                                                    </select>
+                                                                }
+                                                                else
+                                                                {
+                                                                    <button type="button" class="ae-inline-display"
+                                                                            @onclick="@(() => BeginEdit(tx.TransactionId, "for"))">@ForLabel(tx)</button>
+                                                                }
+                                                            </td>
+                                                            <td class="ae-left">
+                                                                @if (IsEditing(tx.TransactionId, "cat"))
+                                                                {
+                                                                    <select @ref="_editSelectRef" class="ae-inline-select"
+                                                                            value="@(tx.CategoryId?.ToString() ?? "")"
+                                                                            @onchange="@(e => CommitCategoryAsync(tx, cid, e))" @onblur="EndEdit">
+                                                                        <option value="">— Uncategorized —</option>
+                                                                        @foreach (var cat in _categories)
+                                                                        {
+                                                                            <option value="@cat.CategoryId.ToString()">@cat.Name</option>
+                                                                        }
+                                                                    </select>
+                                                                }
+                                                                else
+                                                                {
+                                                                    <button type="button" class="ae-inline-display"
+                                                                            @onclick="@(() => BeginEdit(tx.TransactionId, "cat"))">@(tx.CategoryName ?? "— Uncategorized —")</button>
+                                                                }
+                                                            </td>
+                                                        </tr>
+                                                    }
+                                                </tbody>
+                                            </table>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            <td class="ae-left" colspan="3">Total</td>
+                            <td class="ae-num">@rows.Sum(r => r.TxnCount)</td>
+                            <td class="ae-num">@rows.Sum(r => r.TotalAmount).ToString("C2")</td>
+                            <td class="ae-num">@rows.Sum(r => r.Monthly).ToString("C2")</td>
+                            <td class="ae-num">@rows.Sum(r => r.Annual).ToString("C2")</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            }
+        </FluentCard>
+    }
+    </FluentStack>
+}
+</RequirePage>
+
+@code {
+    private int _userId;
+    private List<Category> _categories = new();
+    private List<AppUser> _users = new();
+    private IReadOnlyList<ReportCategoryCell> _cells = Array.Empty<ReportCategoryCell>();
+    private bool _loading;
+    private bool _filtersExpanded = true;
+
+    // Selected reporting period: "ytd" (current calendar year-to-date) or "y:{year}" (a full year).
+    private string _periodKey = "ytd";
+    private int _minYear = DateTime.Today.Year;
+    private int _maxYear = DateTime.Today.Year;
+
+    // Resolved period state, set in LoadAsync.
+    private bool _isYtd = true;
+    private int _periodYear = DateTime.Today.Year;
+    private int _monthsElapsed = DateTime.Today.Month; // YTD monthly divisor; 12 for a full year.
+    private DateTime _periodFrom;
+    private DateTime _periodTo;
+
+    // Expand/collapse + per-category transaction lists for the editable drill-down.
+    private readonly HashSet<int> _expanded = new();
+    private readonly Dictionary<int, List<Transaction>> _catTxns = new();
+
+    // Click-to-edit state for the inline Type/For/Category editors on the drill-down rows.
+    private long? _editRowId;
+    private string? _editCol;
+    private ElementReference _editSelectRef;
+    private bool _focusEditor;
+
+    private static readonly PurchaseKind[] PurchaseKinds = TransactionLabels.Frequencies;
+    private static string PurchaseKindLabel(PurchaseKind kind) => TransactionLabels.FrequencyLabel(kind);
+
+    private string _forKey = "";
+
+    // Free-form entries (persisted per owner). Each carries its own priority declaration
+    // (expenses only) purely for labelling — they are NOT folded into the priority buckets or pies.
+    private readonly List<CustomExpense> _customExpenses = new();
+    private readonly List<CustomIncome> _customIncome = new();
+    private readonly List<CustomTransfer> _customTransfers = new();
+    private string _newCustomDesc = "";
+    private decimal? _newCustomAmount;
+    private string _newCustomBucketKey = "0";
+    private string _newCustomForKey = "all";
+    private string _newCustomFromKey = "none";
+    private string _newCustomToKey = "none";
+
+    // Add income/expense dialog state.
+    private bool _showAddDialog;
+    private string _addKind = "expense";
+
+    // Bucket include/exclude state. All buckets included by default.
+    private readonly Dictionary<PriorityBucket, bool> _bucketIncluded = new();
+
+    // Category-grid sort state.
+    private string _sortKey = "priority";
+    private bool _sortDesc = false;
+
+    // A spending bucket. Mandatory is its own bucket (takes precedence over priority);
+    // remaining categories fall into their priority level, or Unprioritized when unset.
+    private enum PriorityBucket { Mandatory, Required, NeedToHave, NiceToHave, WantToHave, Luxury, Unprioritized }
+
+    private static readonly PriorityBucket[] BucketOrder =
+        (PriorityBucket[])Enum.GetValues(typeof(PriorityBucket));
+
+    private sealed class CategoryRow
+    {
+        public int? CategoryId { get; init; }
+        public string CategoryName { get; init; } = string.Empty;
+        public PriorityBucket Bucket { get; init; }
+        public int TxnCount { get; init; }
+        public decimal TotalAmount { get; init; }
+        public decimal Monthly { get; init; }
+        public decimal Annual { get; init; }
+    }
+
+    private sealed class BucketRow
+    {
+        public PriorityBucket Bucket { get; init; }
+        public decimal Monthly { get; init; }
+        public decimal Annual { get; init; }
+    }
+
+    private sealed class IncomeRow
+    {
+        public int? CategoryId { get; init; }
+        public string CategoryName { get; init; } = string.Empty;
+        public string Color { get; set; } = "#43A047";
+        public decimal TotalAmount { get; init; }
+        public decimal Monthly { get; init; }
+        public decimal Annual { get; init; }
+    }
+
+    // One transfer grouping (category + from/to pair). Annual/Monthly are positive magnitudes;
+    // Direction says how it applies to the current "For (whom)" filter.
+    private sealed class TransferRow
+    {
+        public string CategoryName { get; init; } = string.Empty;
+        public int? FromUserId { get; init; }
+        public int? ToUserId { get; init; }
+        public string FromName { get; init; } = "External";
+        public string ToName { get; init; } = "External";
+        public decimal Monthly { get; init; }
+        public decimal Annual { get; init; }
+        public string Direction { get; init; } = "";  // "Expense", "Income", or "" (informational)
+        public Guid? CustomId { get; init; }           // set when this row is a manual custom transfer
+        public int CustomEntryId { get; init; }        // persisted id of the custom transfer (0 for real transactions)
+    }
+
+    private sealed class CustomExpense
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+        public int EntryId { get; init; }
+        public string Description { get; init; } = string.Empty;
+        public decimal AnnualAmount { get; init; }   // positive magnitude (an annual expense)
+        public PriorityBucket Bucket { get; init; }
+        public TransactionForKind ForKind { get; init; } = TransactionForKind.All;
+        public int? ForUserId { get; init; }
+        public decimal Monthly => AnnualAmount / 12m;
+    }
+
+    private sealed class CustomIncome
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+        public int EntryId { get; init; }
+        public string Description { get; init; } = string.Empty;
+        public decimal AnnualAmount { get; init; }   // positive magnitude (annual income)
+        public TransactionForKind ForKind { get; init; } = TransactionForKind.All;
+        public int? ForUserId { get; init; }
+    }
+
+    // A manual transfer line: money moving FromUserId -> ToUserId (either may be null = external).
+    // AnnualAmount is a positive magnitude; it applies as an expense for From and income for To.
+    private sealed class CustomTransfer
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+        public int EntryId { get; init; }
+        public string Description { get; init; } = string.Empty;
+        public decimal AnnualAmount { get; init; }
+        public int? FromUserId { get; init; }
+        public int? ToUserId { get; init; }
+    }
+
+    private sealed record PieSlice(string Label, string Color, decimal Percent, string Path);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (!int.TryParse(idClaim, out var id))
+        {
+            return;
+        }
+        _userId = id;
+
+        foreach (var b in BucketOrder) _bucketIncluded[b] = true;
+
+        _categories = (await CategoryRepo.GetByOwnerAsync(_userId)).ToList();
+        _users = (await UserRepo.GetAllAsync()).ToList();
+
+        await LoadCustomEntriesAsync();
+
+        // Determine the span of years that have data so the period dropdown can offer them.
+        var stats = await TransactionRepo.GetFilterStatsAsync(null, _userId, CancellationToken.None);
+        _maxYear = Math.Max(stats.MaxDate?.Year ?? DateTime.Today.Year, DateTime.Today.Year);
+        _minYear = Math.Min(stats.MinDate?.Year ?? DateTime.Today.Year, _maxYear);
+
+        await LoadAsync();
+    }
+
+    private async Task OnPeriodChangedAsync(string? value)
+    {
+        _periodKey = string.IsNullOrEmpty(value) ? "ytd" : value;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        // Resolve the selected period into a [from, to] date window and the monthly divisor.
+        if (_periodKey.StartsWith("y:", StringComparison.Ordinal) && int.TryParse(_periodKey[2..], out var year))
+        {
+            _isYtd = false;
+            _periodYear = year;
+            _monthsElapsed = 12;
+        }
+        else
+        {
+            _isYtd = true;
+            _periodYear = DateTime.Today.Year;
+            _monthsElapsed = DateTime.Today.Month;
+        }
+
+        var from = new DateTime(_periodYear, 1, 1);
+        var to = new DateTime(_periodYear, 12, 31);
+        _periodFrom = from;
+        _periodTo = to;
+
+        _cells = await TransactionRepo.GetReportCategoryMatrixAsync(_userId, from, to, CancellationToken.None);
+
+        // Drop any cached drill-down transactions so a changed period reloads them.
+        _catTxns.Clear();
+
+        _loading = false;
+        StateHasChanged();
+    }
+
+    // ---- Drill-down: expand a category to its transactions, editable in place ----
+
+    private async Task ToggleExpandAsync(int categoryId)
+    {
+        if (categoryId == 0)
+        {
+            return;
+        }
+        if (_expanded.Contains(categoryId))
+        {
+            _expanded.Remove(categoryId);
+            return;
+        }
+        _expanded.Add(categoryId);
+        if (!_catTxns.ContainsKey(categoryId))
+        {
+            await LoadCategoryTxnsAsync(categoryId);
+        }
+    }
+
+    private async Task LoadCategoryTxnsAsync(int categoryId)
+    {
+        var all = await TransactionRepo.GetByCategoryAsync(_userId, categoryId);
+        _catTxns[categoryId] = all
+            .Where(t => t.PostedDate >= _periodFrom && t.PostedDate <= _periodTo)
+            .Where(MatchesForFilter)
+            .OrderBy(t => t.PostedDate)
+            .ToList();
+    }
+
+    // Mirrors CellWeight for the drill-down list: when a specific person is selected, include all of
+    // that person's transactions PLUS every Both and 50/50 transaction. "(Not set)" matches None/All.
+    private bool MatchesForFilter(Transaction tx)
+    {
+        if (string.IsNullOrEmpty(_forKey))
+        {
+            return true;
+        }
+        if (_forKey == "none")
+        {
+            return tx.ForKind is TransactionForKind.None or TransactionForKind.All;
+        }
+        if (_forKey.StartsWith("u:", StringComparison.Ordinal) && int.TryParse(_forKey[2..], out var uid))
+        {
+            return (tx.ForKind == TransactionForKind.User && tx.ForUserId == uid)
+                || tx.ForKind == TransactionForKind.Both
+                || tx.ForKind == TransactionForKind.Split5050;
+        }
+        return true;
+    }
+
+    // The "For (whom)" filter changes both the aggregate weighting and which transactions appear in
+    // any expanded drill-down, so reload the expanded lists (the grid re-renders automatically).
+    private async Task OnForFilterChangedAsync()
+    {
+        foreach (var cid in _expanded.ToList())
+        {
+            await LoadCategoryTxnsAsync(cid);
+        }
+        StateHasChanged();
+    }
+
+    // Reload the report aggregates and any expanded category's transactions after an edit so both
+    // the totals and the drill-down rows reflect the change (e.g. a re-categorized transaction).
+    private async Task RefreshAfterEditAsync()
+    {
+        _cells = await TransactionRepo.GetReportCategoryMatrixAsync(_userId, _periodFrom, _periodTo, CancellationToken.None);
+        foreach (var cid in _expanded.ToList())
+        {
+            await LoadCategoryTxnsAsync(cid);
+        }
+        StateHasChanged();
+    }
+
+    private bool IsEditing(long rowId, string col) => _editRowId == rowId && _editCol == col;
+
+    private void BeginEdit(long rowId, string col)
+    {
+        _editRowId = rowId;
+        _editCol = col;
+        _focusEditor = true;
+    }
+
+    private void EndEdit()
+    {
+        _editRowId = null;
+        _editCol = null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusEditor)
+        {
+            _focusEditor = false;
+            try { await _editSelectRef.FocusAsync(); }
+            catch (JSException) { }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    private async Task CommitTypeAsync(Transaction tx, ChangeEventArgs e)
+    {
+        EndEdit();
+        if (!byte.TryParse(e.Value?.ToString(), out var raw))
+        {
+            return;
+        }
+        var kind = (PurchaseKind)raw;
+        tx.PurchaseKind = kind;
+        await TransactionRepo.SetPurchaseKindAsync(tx.TransactionId, kind, _userId);
+        ToastService.ShowSuccess("Purchase type updated.");
+        await RefreshAfterEditAsync();
+    }
+
+    private async Task CommitForAsync(Transaction tx, ChangeEventArgs e)
+    {
+        EndEdit();
+        var value = e.Value?.ToString();
+        TransactionForKind kind;
+        int? forUserId = null;
+        if (value == "all") { kind = TransactionForKind.All; }
+        else if (value == "both") { kind = TransactionForKind.Both; }
+        else if (value == "5050") { kind = TransactionForKind.Split5050; }
+        else if (int.TryParse(value, out var uid)) { kind = TransactionForKind.User; forUserId = uid; }
+        else { kind = TransactionForKind.None; }
+
+        tx.ForKind = kind;
+        tx.ForUserId = forUserId;
+        tx.ForUserName = forUserId is null ? null : _users.FirstOrDefault(u => u.UserId == forUserId)?.FullName;
+        await TransactionRepo.SetForWhomAsync(tx.TransactionId, kind, forUserId, _userId);
+        ToastService.ShowSuccess("Updated who this is for.");
+        await RefreshAfterEditAsync();
+    }
+
+    private async Task CommitCategoryAsync(Transaction tx, int sourceCategoryId, ChangeEventArgs e)
+    {
+        EndEdit();
+        int? categoryId = int.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        var resultingKind = await TransactionRepo.SetCategoryAsync(tx.TransactionId, categoryId, _userId);
+        tx.CategoryId = categoryId;
+        tx.CategoryName = categoryId is int cid
+            ? _categories.FirstOrDefault(c => c.CategoryId == cid)?.Name
+            : null;
+        tx.PurchaseKind = resultingKind;
+        ToastService.ShowSuccess("Category updated.");
+        await RefreshAfterEditAsync();
+    }
+
+    private static string ForValue(Transaction tx) => tx.ForKind switch
+    {
+        TransactionForKind.All => "all",
+        TransactionForKind.Both => "both",
+        TransactionForKind.Split5050 => "5050",
+        TransactionForKind.User => tx.ForUserId?.ToString() ?? "none",
+        _ => "none"
+    };
+
+    private static string ForLabel(Transaction tx) => tx.ForKind switch
+    {
+        TransactionForKind.All => "All",
+        TransactionForKind.Both => "Both",
+        TransactionForKind.Split5050 => "50/50",
+        TransactionForKind.User => tx.ForUserName ?? "User",
+        _ => "None"
+    };
+
+    // Years offered in the period dropdown, newest first (only those covered by the data).
+    private List<int> YearOptions()
+    {
+        var years = new List<int>();
+        for (var y = _maxYear; y >= _minYear; y--)
+        {
+            years.Add(y);
+        }
+        return years;
+    }
+
+    // Human-readable description of the active period, shown on the page and in the PDF.
+    private string PeriodLabel() => _isYtd
+        ? $"{_periodYear} year-to-date · {_monthsElapsed} month{(_monthsElapsed == 1 ? "" : "s")} so far (projected to 12)"
+        : $"{_periodYear} · full year";
+
+    // ---- PDF export (server-side QuestPDF, streamed to the browser; no print dialog) ----
+
+    private IJSObjectReference? _pdfModule;
+
+    private string ForLabel()
+    {
+        if (string.IsNullOrEmpty(_forKey)) return "Everyone";
+        if (_forKey == "none") return "(Not set)";
+        if (_forKey.StartsWith("u:", StringComparison.Ordinal) && int.TryParse(_forKey[2..], out var uid))
+        {
+            return _users.FirstOrDefault(u => u.UserId == uid)?.FullName ?? "User";
+        }
+        return "Everyone";
+    }
+
+    private AnnualEstimatePdfModel BuildPdfModel()
+    {
+        var cats = BuildCategoryRows();
+        var buckets = BuildBucketRows(cats);
+        var slices = BuildPieSlices(buckets);
+
+        var bucketRows = new List<AnnualPdfBucketRow>();
+        decimal running = 0m;
+        foreach (var b in buckets)
+        {
+            running += b.Annual;
+            bucketRows.Add(new AnnualPdfBucketRow(BucketLabel(b.Bucket), BucketColor(b.Bucket), b.Monthly, b.Annual, running));
+        }
+
+        var catRows = ApplyCategorySort(cats)
+            .Select(r => new AnnualPdfCategoryRow(
+                r.CategoryName, BucketLabel(r.Bucket), BucketColor(r.Bucket),
+                r.TxnCount, r.TotalAmount, r.Monthly, r.Annual))
+            .ToList();
+
+        var pieRows = slices
+            .Select(s => new AnnualPdfPieSlice(s.Label, s.Color, s.Percent, s.Path))
+            .ToList();
+
+        // Income rows (categories + manual entries) and the manual expense rows, all weighted by the
+        // current "For" filter exactly as the page shows them.
+        var income = BuildIncomeRows();
+        var incomeRows = new List<AnnualPdfIncomeRow>();
+        foreach (var r in income)
+        {
+            incomeRows.Add(new AnnualPdfIncomeRow(r.CategoryName, r.Color, r.Annual, false));
+        }
+        foreach (var c in _customIncome.Where(CustomVisible))
+        {
+            var note = CustomForNote(c.ForKind, c.ForUserId);
+            var label = string.IsNullOrEmpty(note) ? c.Description : $"{c.Description} ({note})";
+            incomeRows.Add(new AnnualPdfIncomeRow(label, "#9aa0a6", CustomIncomeWeighted(c), true));
+        }
+
+        var customExpenseRows = _customExpenses
+            .Where(CustomVisible)
+            .Select(c =>
+            {
+                var amt = CustomExpenseWeighted(c);
+                return new AnnualPdfCustomRow(
+                    c.Description,
+                    CustomForNote(c.ForKind, c.ForUserId),
+                    -amt / 12m, -amt);
+            })
+            .ToList();
+
+        var totalExpMonthly = buckets.Sum(b => b.Monthly);
+        var totalExpAnnual = buckets.Sum(b => b.Annual);
+        var totalIncAnnual = income.Sum(r => r.Annual) + _customIncome.Sum(CustomIncomeWeighted);
+        var totalIncMonthly = income.Sum(r => r.Monthly) + _customIncome.Sum(CustomIncomeWeighted) / 12m;
+        var deltaMonthly = totalIncMonthly + totalExpMonthly;
+        var deltaAnnual = totalIncAnnual + totalExpAnnual;
+        var customAnnualMag = _customExpenses.Sum(CustomExpenseWeighted);
+
+        var transfers = BuildTransferRows();
+        var transferRows = transfers
+            .Select(t =>
+            {
+                var signed = t.Direction == "Expense" ? -t.Annual : t.Annual;
+                return new AnnualPdfTransferRow(t.CategoryName, t.FromName, t.ToName, t.Direction, signed / 12m, signed);
+            })
+            .ToList();
+        var transferExpAnnual = transfers.Where(t => t.Direction == "Expense").Sum(t => t.Annual);
+        var transferIncAnnual = transfers.Where(t => t.Direction == "Income").Sum(t => t.Annual);
+
+        var netAnnual = deltaAnnual - customAnnualMag - transferExpAnnual + transferIncAnnual;
+        var netMonthly = deltaMonthly - customAnnualMag / 12m - transferExpAnnual / 12m + transferIncAnnual / 12m;
+        var summary = new AnnualPdfSummary(
+            totalExpMonthly, totalExpAnnual,
+            totalIncMonthly, totalIncAnnual,
+            deltaMonthly, deltaAnnual,
+            netMonthly, netAnnual);
+
+        return new AnnualEstimatePdfModel(
+            ForLabel(), PeriodLabel(), bucketRows, catRows, pieRows, incomeRows, customExpenseRows, transferRows, summary);
+    }
+
+    private async Task<IJSObjectReference> PdfModuleAsync() =>
+        _pdfModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/pdf.js");
+
+    private async Task DownloadPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("downloadFromStream",
+            $"FinSight-Annual-Estimate-{DateTime.Now:yyyyMMdd}.pdf", streamRef);
+    }
+
+    private async Task OpenPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("openFromStream", streamRef);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_pdfModule is not null)
+        {
+            try { await _pdfModule.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private void SetBucketIncluded(PriorityBucket bucket, bool value)
+    {
+        _bucketIncluded[bucket] = value;
+        StateHasChanged();
+    }
+
+    private void SetAllBuckets(bool value)
+    {
+        foreach (var b in BucketOrder) _bucketIncluded[b] = value;
+        StateHasChanged();
+    }
+
+    // Weight a cell contributes given the current "For (whom)" filter:
+    //  - Everyone: raw amount (100%).
+    //  - A specific user: their own transactions 100%, Both 100%, 50/50 50%.
+    //  - (Not set): None/All transactions 100%.
+    private decimal CellWeight(ReportCategoryCell cell)
+    {
+        if (string.IsNullOrEmpty(_forKey))
+        {
+            return 1m;
+        }
+        if (_forKey == "none")
+        {
+            return cell.ForKind is TransactionForKind.None or TransactionForKind.All ? 1m : 0m;
+        }
+        if (_forKey.StartsWith("u:", StringComparison.Ordinal) && int.TryParse(_forKey[2..], out var uid))
+        {
+            if (cell.ForKind == TransactionForKind.User && cell.ForUserId == uid) return 1m;
+            if (cell.ForKind == TransactionForKind.Both) return 1m;
+            if (cell.ForKind == TransactionForKind.Split5050) return 0.5m;
+            return 0m;
+        }
+        return 1m;
+    }
+
+    // True only when the category is typed as Expense. Uncategorized transactions and
+    // categories with no type (or a non-expense type) are excluded from this report.
+    private bool IsExpenseCategory(int? categoryId)
+    {
+        if (categoryId is not int cid)
+        {
+            return false;
+        }
+        var cat = _categories.FirstOrDefault(c => c.CategoryId == cid);
+        return cat is not null
+            && string.Equals(cat.CategoryTypeName, "Expense", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsIncomeCategory(int? categoryId)
+    {
+        if (categoryId is not int cid)
+        {
+            return false;
+        }
+        var cat = _categories.FirstOrDefault(c => c.CategoryId == cid);
+        return cat is not null
+            && string.Equals(cat.CategoryTypeName, "Income", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // True only when the category is typed as Transfer. A transfer counts as an expense for its
+    // "from" user and income for its "to" user (either side may be external / unset).
+    private bool IsTransferCategory(int? categoryId)
+    {
+        if (categoryId is not int cid)
+        {
+            return false;
+        }
+        var cat = _categories.FirstOrDefault(c => c.CategoryId == cid);
+        return cat is not null
+            && string.Equals(cat.CategoryTypeName, "Transfer", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Period-based estimate from a signed total:
+    //   * Full year   -> the total IS the annual estimate; monthly = total / 12.
+    //   * Year-to-date -> monthly = total / months elapsed; annual = monthly * 12 (run-rate).
+    private (decimal Monthly, decimal Annual) Estimate(decimal amount)
+    {
+        if (_isYtd)
+        {
+            var m = _monthsElapsed > 0 ? amount / _monthsElapsed : 0m;
+            return (m, m * 12m);
+        }
+        return (amount / 12m, amount);
+    }
+
+    private PriorityBucket BucketFor(int? categoryId)
+    {
+        if (categoryId is not int cid)
+        {
+            return PriorityBucket.Unprioritized;
+        }
+        var cat = _categories.FirstOrDefault(c => c.CategoryId == cid);
+        if (cat is null)
+        {
+            return PriorityBucket.Unprioritized;
+        }
+        if (cat.Mandatory)
+        {
+            return PriorityBucket.Mandatory;
+        }
+        return cat.PriorityLevel switch
+        {
+            CategoryPriority.Required => PriorityBucket.Required,
+            CategoryPriority.NeedToHave => PriorityBucket.NeedToHave,
+            CategoryPriority.NiceToHave => PriorityBucket.NiceToHave,
+            CategoryPriority.WantToHave => PriorityBucket.WantToHave,
+            CategoryPriority.Luxury => PriorityBucket.Luxury,
+            _ => PriorityBucket.Unprioritized
+        };
+    }
+
+    // One row per category that has transactions, after applying the "For" weighting and the
+    // bucket include/exclude filter.
+    private List<CategoryRow> BuildCategoryRows()
+    {
+        var rows = new List<CategoryRow>();
+        foreach (var group in _cells.GroupBy(c => c.CategoryId))
+        {
+            // Strictly an expense report: only include categories typed as Expense.
+            // Uncategorized transactions and non-expense categories are excluded.
+            if (!IsExpenseCategory(group.Key))
+            {
+                continue;
+            }
+
+            var bucket = BucketFor(group.Key);
+            if (!_bucketIncluded[bucket])
+            {
+                continue;
+            }
+
+            var cells = group.ToList();
+            var amount = cells.Sum(c => CellWeight(c) * c.Amount);
+            var txns = cells.Where(c => CellWeight(c) > 0m).Sum(c => c.TxnCount);
+
+            // Skip categories the current "For" selection has no share in.
+            if (!string.IsNullOrEmpty(_forKey) && amount == 0m && txns == 0)
+            {
+                continue;
+            }
+
+            // Period-based estimate (no cadence flags):
+            //   * Full year   -> the year's total IS the annual estimate; monthly = total / 12.
+            //   * Year-to-date -> monthly = total / months elapsed this year; annual = monthly * 12
+            //     (i.e. project the current run-rate out to a full year).
+            decimal monthly, annual;
+            if (_isYtd)
+            {
+                monthly = _monthsElapsed > 0 ? amount / _monthsElapsed : 0m;
+                annual = monthly * 12m;
+            }
+            else
+            {
+                annual = amount;
+                monthly = amount / 12m;
+            }
+
+            rows.Add(new CategoryRow
+            {
+                CategoryId = group.Key,
+                CategoryName = cells[0].CategoryName ?? "Uncategorized",
+                Bucket = bucket,
+                TxnCount = txns,
+                TotalAmount = amount,
+                Monthly = monthly,
+                Annual = annual
+            });
+        }
+        return rows;
+    }
+    private List<BucketRow> BuildBucketRows(List<CategoryRow> cats)
+    {
+        var rows = new List<BucketRow>();
+        foreach (var bucket in BucketOrder)
+        {
+            if (!_bucketIncluded[bucket])
+            {
+                continue;
+            }
+            var inBucket = cats.Where(c => c.Bucket == bucket).ToList();
+            if (inBucket.Count == 0)
+            {
+                continue;
+            }
+            rows.Add(new BucketRow
+            {
+                Bucket = bucket,
+                Monthly = inBucket.Sum(c => c.Monthly),
+                Annual = inBucket.Sum(c => c.Annual)
+            });
+        }
+        return rows;
+    }
+
+    private List<PieSlice> BuildPieSlices(List<BucketRow> buckets)
+    {
+        // Slices use the magnitude of each bucket's annual estimate so income/expense both show.
+        var weighted = buckets
+            .Select(b => (b.Bucket, Value: Math.Abs(b.Annual)))
+            .Where(x => x.Value > 0m)
+            .ToList();
+
+        var total = weighted.Sum(x => x.Value);
+        var slices = new List<PieSlice>();
+        if (total <= 0m)
+        {
+            return slices;
+        }
+
+        double angle = -Math.PI / 2; // start at 12 o'clock
+        foreach (var (bucket, value) in weighted)
+        {
+            var fraction = (double)(value / total);
+            var end = angle + fraction * 2 * Math.PI;
+            slices.Add(new PieSlice(
+                BucketLabel(bucket),
+                BucketColor(bucket),
+                value / total,
+                ArcPath(angle, end, fraction)));
+            angle = end;
+        }
+        return slices;
+    }
+
+    // Income categories (type = Income) one row each, after "For" weighting. Income is not bucketed
+    // by priority, so the priority include/exclude filter does not apply here. Ordered by amount and
+    // assigned a colour so the pie slices and table swatches line up.
+    private List<IncomeRow> BuildIncomeRows()
+    {
+        var rows = new List<IncomeRow>();
+        foreach (var group in _cells.GroupBy(c => c.CategoryId))
+        {
+            if (!IsIncomeCategory(group.Key))
+            {
+                continue;
+            }
+
+            var cells = group.ToList();
+            var amount = cells.Sum(c => CellWeight(c) * c.Amount);
+            var txns = cells.Where(c => CellWeight(c) > 0m).Sum(c => c.TxnCount);
+
+            if (!string.IsNullOrEmpty(_forKey) && amount == 0m && txns == 0)
+            {
+                continue;
+            }
+
+            var (monthly, annual) = Estimate(amount);
+            rows.Add(new IncomeRow
+            {
+                CategoryId = group.Key,
+                CategoryName = cells[0].CategoryName ?? "Income",
+                TotalAmount = amount,
+                Monthly = monthly,
+                Annual = annual
+            });
+        }
+
+        var ordered = rows.OrderByDescending(r => r.Annual).ToList();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            ordered[i].Color = IncomeColor(i);
+        }
+        return ordered;
+    }
+
+    // ---- Transfers (category type = Transfer) ----
+    //
+    // A transfer moves money between a "from" user (for whom it's an expense) and a "to" user (for
+    // whom it's income); either side may be external (unset). The rows shown, and whether each counts
+    // as an expense or income, depend on the current "For (whom)" filter:
+    //   * A specific person P -> transfers FROM P are expenses, transfers TO P are income.
+    //   * Everyone            -> only transfers crossing the household boundary matter: money leaving
+    //                            (To = external) is an expense, money arriving (From = external) is income.
+    //   * (Not set)           -> transfers are not attributed.
+    private int? SelectedForUserId =>
+        _forKey.StartsWith("u:", StringComparison.Ordinal) && int.TryParse(_forKey[2..], out var uid) ? uid : null;
+
+    private string UserName(int? userId) =>
+        userId is int id ? (_users.FirstOrDefault(u => u.UserId == id)?.FullName ?? "User") : "External";
+
+    private List<TransferRow> BuildTransferRows()
+    {
+        var rows = new List<TransferRow>();
+
+        var groups = _cells
+            .Where(c => IsTransferCategory(c.CategoryId))
+            .GroupBy(c => (c.CategoryId, c.FromUserId, c.ToUserId));
+
+        foreach (var group in groups)
+        {
+            var (_, fromId, toId) = group.Key;
+
+            var direction = TransferDirection(fromId, toId);
+            if (direction is null)
+            {
+                continue;
+            }
+
+            var magnitude = Math.Abs(group.Sum(c => c.Amount));
+            var (monthly, annual) = Estimate(magnitude);
+            if (annual == 0m)
+            {
+                continue;
+            }
+
+            rows.Add(new TransferRow
+            {
+                CategoryName = group.First().CategoryName ?? "Transfer",
+                FromUserId = fromId,
+                ToUserId = toId,
+                FromName = UserName(fromId),
+                ToName = UserName(toId),
+                Monthly = monthly,
+                Annual = annual,
+                Direction = direction
+            });
+        }
+
+        // Manual custom transfer lines (annual magnitudes) attributed the same way as real transfers.
+        foreach (var t in _customTransfers)
+        {
+            var direction = TransferDirection(t.FromUserId, t.ToUserId);
+            if (direction is null || t.AnnualAmount == 0m)
+            {
+                continue;
+            }
+
+            rows.Add(new TransferRow
+            {
+                CategoryName = t.Description,
+                FromUserId = t.FromUserId,
+                ToUserId = t.ToUserId,
+                FromName = UserName(t.FromUserId),
+                ToName = UserName(t.ToUserId),
+                Monthly = t.AnnualAmount / 12m,
+                Annual = t.AnnualAmount,
+                Direction = direction,
+                CustomId = t.Id,
+                CustomEntryId = t.EntryId
+            });
+        }
+
+        return rows.OrderByDescending(r => r.Annual).ToList();
+    }
+
+    // How a transfer From→To applies to the current "For (whom)" filter, or null if it isn't attributed.
+    private string? TransferDirection(int? fromId, int? toId)
+    {
+        var pid = SelectedForUserId;
+        if (pid is int p)
+        {
+            if (fromId == p) return "Expense";
+            if (toId == p) return "Income";
+            return null;   // transfer doesn't involve the selected person
+        }
+        if (string.IsNullOrEmpty(_forKey))   // Everyone
+        {
+            if (toId is null && fromId is not null) return "Expense";     // leaves the household
+            if (fromId is null && toId is not null) return "Income";      // enters the household
+            return null;                                                  // internal (nets to zero) or fully external
+        }
+        return null;   // "(Not set)" — transfers not attributed
+    }
+
+    private decimal TransferExpenseAnnual() =>
+        BuildTransferRows().Where(r => r.Direction == "Expense").Sum(r => r.Annual);
+
+    private decimal TransferIncomeAnnual() =>
+        BuildTransferRows().Where(r => r.Direction == "Income").Sum(r => r.Annual);
+
+    private List<PieSlice> BuildIncomePieSlices(List<IncomeRow> income)
+    {
+        var weighted = income
+            .Select(r => (r.CategoryName, r.Color, Value: Math.Abs(r.Annual)))
+            .Where(x => x.Value > 0m)
+            .ToList();
+
+        var total = weighted.Sum(x => x.Value);
+        var slices = new List<PieSlice>();
+        if (total <= 0m)
+        {
+            return slices;
+        }
+
+        double angle = -Math.PI / 2; // start at 12 o'clock
+        foreach (var (label, color, value) in weighted)
+        {
+            var fraction = (double)(value / total);
+            var end = angle + fraction * 2 * Math.PI;
+            slices.Add(new PieSlice(label, color, value / total, ArcPath(angle, end, fraction)));
+            angle = end;
+        }
+        return slices;
+    }
+
+    private static readonly string[] IncomeColors =
+        { "#2E7D32", "#00897B", "#558B2F", "#43A047", "#26A69A", "#7CB342", "#66BB6A", "#9CCC65", "#1B5E20", "#A5D6A7" };
+
+    private static string IncomeColor(int index) => IncomeColors[index % IncomeColors.Length];
+
+    private void OpenAddDialog()
+    {
+        _addKind = "expense";
+        _newCustomDesc = "";
+        _newCustomAmount = null;
+        _newCustomBucketKey = "0";
+        _newCustomForKey = "all";
+        _newCustomFromKey = "none";
+        _newCustomToKey = "none";
+        _showAddDialog = true;
+    }
+
+    private void CloseAddDialog() => _showAddDialog = false;
+
+    private async Task LoadCustomEntriesAsync()
+    {
+        _customIncome.Clear();
+        _customExpenses.Clear();
+        _customTransfers.Clear();
+
+        foreach (var e in await CustomEntryRepo.GetByOwnerAsync(_userId))
+        {
+            if (e.IsTransfer)
+            {
+                _customTransfers.Add(new CustomTransfer
+                {
+                    EntryId = e.CustomEntryId,
+                    Description = e.Description,
+                    AnnualAmount = e.AnnualAmount,
+                    FromUserId = e.FromUserId,
+                    ToUserId = e.ToUserId
+                });
+            }
+            else if (e.IsIncome)
+            {
+                _customIncome.Add(new CustomIncome
+                {
+                    EntryId = e.CustomEntryId,
+                    Description = e.Description,
+                    AnnualAmount = e.AnnualAmount,
+                    ForKind = e.ForKind,
+                    ForUserId = e.ForUserId
+                });
+            }
+            else
+            {
+                var bucket = e.Bucket is int bi && Enum.IsDefined(typeof(PriorityBucket), bi)
+                    ? (PriorityBucket)bi
+                    : PriorityBucket.Mandatory;
+                _customExpenses.Add(new CustomExpense
+                {
+                    EntryId = e.CustomEntryId,
+                    Description = e.Description,
+                    AnnualAmount = e.AnnualAmount,
+                    Bucket = bucket,
+                    ForKind = e.ForKind,
+                    ForUserId = e.ForUserId
+                });
+            }
+        }
+    }
+
+    private async Task AddCustomEntry()
+    {
+        if (string.IsNullOrWhiteSpace(_newCustomDesc) || _newCustomAmount is not decimal amt || amt == 0m)
+        {
+            return;
+        }
+
+        var (forKind, forUserId) = ParseForKey(_newCustomForKey);
+
+        if (_addKind == "transfer")
+        {
+            var fromId = ParseUserKey(_newCustomFromKey);
+            var toId = ParseUserKey(_newCustomToKey);
+            var entry = new EstimateCustomEntry
+            {
+                OwnerUserId = _userId,
+                IsIncome = false,
+                IsTransfer = true,
+                Description = _newCustomDesc.Trim(),
+                AnnualAmount = Math.Abs(amt),
+                Bucket = null,
+                ForKind = TransactionForKind.None,
+                ForUserId = null,
+                FromUserId = fromId,
+                ToUserId = toId
+            };
+            entry.CustomEntryId = await CustomEntryRepo.UpsertAsync(entry);
+            _customTransfers.Add(new CustomTransfer
+            {
+                EntryId = entry.CustomEntryId,
+                Description = entry.Description,
+                AnnualAmount = entry.AnnualAmount,
+                FromUserId = fromId,
+                ToUserId = toId
+            });
+        }
+        else if (_addKind == "income")
+        {
+            var entry = new EstimateCustomEntry
+            {
+                OwnerUserId = _userId,
+                IsIncome = true,
+                Description = _newCustomDesc.Trim(),
+                AnnualAmount = Math.Abs(amt),
+                Bucket = null,
+                ForKind = forKind,
+                ForUserId = forUserId
+            };
+            entry.CustomEntryId = await CustomEntryRepo.UpsertAsync(entry);
+            _customIncome.Add(new CustomIncome
+            {
+                EntryId = entry.CustomEntryId,
+                Description = entry.Description,
+                AnnualAmount = entry.AnnualAmount,
+                ForKind = forKind,
+                ForUserId = forUserId
+            });
+        }
+        else
+        {
+            var bucket = int.TryParse(_newCustomBucketKey, out var bi) && Enum.IsDefined(typeof(PriorityBucket), bi)
+                ? (PriorityBucket)bi
+                : PriorityBucket.Mandatory;
+
+            var entry = new EstimateCustomEntry
+            {
+                OwnerUserId = _userId,
+                IsIncome = false,
+                Description = _newCustomDesc.Trim(),
+                AnnualAmount = Math.Abs(amt),
+                Bucket = (int)bucket,
+                ForKind = forKind,
+                ForUserId = forUserId
+            };
+            entry.CustomEntryId = await CustomEntryRepo.UpsertAsync(entry);
+            _customExpenses.Add(new CustomExpense
+            {
+                EntryId = entry.CustomEntryId,
+                Description = entry.Description,
+                AnnualAmount = entry.AnnualAmount,
+                Bucket = bucket,
+                ForKind = forKind,
+                ForUserId = forUserId
+            });
+        }
+
+        _newCustomDesc = "";
+        _newCustomAmount = null;
+        _newCustomBucketKey = "0";
+        _newCustomForKey = "all";
+        _newCustomFromKey = "none";
+        _newCustomToKey = "none";
+        _showAddDialog = false;
+    }
+
+    private async Task RemoveCustomExpense(Guid id)
+    {
+        var entry = _customExpenses.FirstOrDefault(c => c.Id == id);
+        if (entry is null)
+        {
+            return;
+        }
+        if (entry.EntryId != 0)
+        {
+            await CustomEntryRepo.DeleteAsync(entry.EntryId, _userId);
+        }
+        _customExpenses.Remove(entry);
+    }
+
+    private async Task RemoveCustomIncome(Guid id)
+    {
+        var entry = _customIncome.FirstOrDefault(c => c.Id == id);
+        if (entry is null)
+        {
+            return;
+        }
+        if (entry.EntryId != 0)
+        {
+            await CustomEntryRepo.DeleteAsync(entry.EntryId, _userId);
+        }
+        _customIncome.Remove(entry);
+    }
+
+    private async Task RemoveCustomTransfer(Guid id)
+    {
+        var entry = _customTransfers.FirstOrDefault(c => c.Id == id);
+        if (entry is null)
+        {
+            return;
+        }
+        if (entry.EntryId != 0)
+        {
+            await CustomEntryRepo.DeleteAsync(entry.EntryId, _userId);
+        }
+        _customTransfers.Remove(entry);
+    }
+
+    // Parses a From/To select key ("none" = external, "u:{id}" = a specific user) into a nullable user id.
+    private static int? ParseUserKey(string key) =>
+        key.StartsWith("u:", StringComparison.Ordinal) && int.TryParse(key[2..], out var uid) ? uid : null;
+
+    private static (TransactionForKind Kind, int? UserId) ParseForKey(string key) => key switch
+    {
+        "both" => (TransactionForKind.Both, null),
+        "5050" => (TransactionForKind.Split5050, null),
+        "none" => (TransactionForKind.None, null),
+        _ when key.StartsWith("u:", StringComparison.Ordinal) && int.TryParse(key[2..], out var uid)
+            => (TransactionForKind.User, uid),
+        _ => (TransactionForKind.All, null)
+    };
+
+    // Weight a custom entry contributes given the current "For (whom)" filter — mirrors CellWeight so
+    // manual lines behave like real transactions (a specific person sees their own + Both + half of 50/50).
+    private decimal CustomForWeight(TransactionForKind kind, int? forUserId)
+    {
+        if (string.IsNullOrEmpty(_forKey))
+        {
+            return 1m;
+        }
+        if (_forKey == "none")
+        {
+            return kind is TransactionForKind.None or TransactionForKind.All ? 1m : 0m;
+        }
+        if (_forKey.StartsWith("u:", StringComparison.Ordinal) && int.TryParse(_forKey[2..], out var uid))
+        {
+            if (kind == TransactionForKind.User && forUserId == uid) return 1m;
+            if (kind == TransactionForKind.Both) return 1m;
+            if (kind == TransactionForKind.Split5050) return 0.5m;
+            return 0m;
+        }
+        return 1m;
+    }
+
+    private string CustomForLabel(TransactionForKind kind, int? forUserId) => kind switch
+    {
+        TransactionForKind.Both => "Both",
+        TransactionForKind.Split5050 => "50/50",
+        TransactionForKind.None => "None",
+        TransactionForKind.User => _users.FirstOrDefault(u => u.UserId == forUserId)?.FullName ?? "User",
+        _ => "Everyone"
+    };
+
+    // Note shown next to a manual entry. Blank when the entry already matches the
+    // selected "For (whom)" filter (the swatch colour still conveys the priority).
+    private string CustomForNote(TransactionForKind kind, int? forUserId)
+    {
+        if (_forKey.StartsWith("u:", StringComparison.Ordinal) && int.TryParse(_forKey[2..], out var uid))
+            return kind == TransactionForKind.User && forUserId == uid ? "" : CustomForLabel(kind, forUserId);
+
+        if (_forKey == "none")
+            return kind == TransactionForKind.None ? "" : CustomForLabel(kind, forUserId);
+
+        // Everyone selected: no specific person to disambiguate.
+        return "";
+    }
+
+    private decimal CustomExpenseWeighted(CustomExpense c) => c.AnnualAmount * CustomForWeight(c.ForKind, c.ForUserId);
+
+    private decimal CustomIncomeWeighted(CustomIncome c) => c.AnnualAmount * CustomForWeight(c.ForKind, c.ForUserId);
+
+    // Whether a manual entry should be shown at all for the current "For (whom)" filter. When a
+    // specific person is selected, entries that don't apply to them (a different person, or None)
+    // are hidden entirely rather than shown at $0.
+    private bool CustomVisible(CustomIncome c) => CustomForWeight(c.ForKind, c.ForUserId) > 0m;
+    private bool CustomVisible(CustomExpense c) => CustomForWeight(c.ForKind, c.ForUserId) > 0m;
+
+    // SVG path for a pie slice on the unit circle centred at (0,0).
+    private static string ArcPath(double start, double end, double fraction)
+    {
+        // A single full-circle slice can't be drawn as an arc; emit a circle instead.
+        if (fraction >= 0.99999)
+        {
+            return "M 0 -1 A 1 1 0 1 1 0 1 A 1 1 0 1 1 0 -1 Z";
+        }
+        var x1 = Math.Cos(start).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var y1 = Math.Sin(start).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var x2 = Math.Cos(end).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var y2 = Math.Sin(end).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var largeArc = (end - start) > Math.PI ? 1 : 0;
+        return $"M 0 0 L {x1} {y1} A 1 1 0 {largeArc} 1 {x2} {y2} Z";
+    }
+
+    private List<CategoryRow> ApplyCategorySort(List<CategoryRow> rows)
+    {
+        if (_sortKey == "category")
+        {
+            return (_sortDesc
+                    ? rows.OrderByDescending(r => r.CategoryName, StringComparer.OrdinalIgnoreCase)
+                    : rows.OrderBy(r => r.CategoryName, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+        }
+        if (_sortKey == "priority")
+        {
+            // Priority bucket first (Mandatory → Luxury), then by annual average so the
+            // largest expenses surface at the top of each bucket. This is also the default sort.
+            return (_sortDesc
+                    ? rows.OrderByDescending(r => (int)r.Bucket)
+                    : rows.OrderBy(r => (int)r.Bucket))
+                .ThenBy(r => r.Annual)
+                .ThenBy(r => r.CategoryName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        Func<CategoryRow, decimal> num = _sortKey switch
+        {
+            "txns" => r => r.TxnCount,
+            "total" => r => r.TotalAmount,
+            "monthly" => r => r.Monthly,
+            _ => r => r.Annual
+        };
+        var ordered = _sortDesc ? rows.OrderByDescending(num) : rows.OrderBy(num);
+        return ordered.ThenBy(r => r.CategoryName, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private void SetSort(string key)
+    {
+        if (_sortKey == key)
+        {
+            _sortDesc = !_sortDesc;
+        }
+        else
+        {
+            _sortKey = key;
+            _sortDesc = key is not ("category" or "priority");
+        }
+        StateHasChanged();
+    }
+
+    private string SortIndicator(string key) =>
+        _sortKey == key ? (_sortDesc ? " ▼" : " ▲") : "";
+
+    private static string BucketLabel(PriorityBucket b) => b switch
+    {
+        PriorityBucket.Mandatory => "Mandatory",
+        PriorityBucket.Required => "Required",
+        PriorityBucket.NeedToHave => "Need to have",
+        PriorityBucket.NiceToHave => "Nice to have",
+        PriorityBucket.WantToHave => "Want to have",
+        PriorityBucket.Luxury => "Luxury",
+        _ => "Unprioritized"
+    };
+
+    private static string BucketColor(PriorityBucket b) => b switch
+    {
+        PriorityBucket.Mandatory => "#9E6040",
+        PriorityBucket.Required => "#BD8569",
+        PriorityBucket.NeedToHave => "#4D5A7F",
+        PriorityBucket.NiceToHave => "#8899C5",
+        PriorityBucket.WantToHave => "#8EAD60",
+        PriorityBucket.Luxury => "#CFF19D",
+        _ => "#9aa0a6"
+    };
+}

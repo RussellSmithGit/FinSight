@@ -1,0 +1,117 @@
+.rpt-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.rpt-filters-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.rpt-muted {
+    color: var(--neutral-foreground-hint, #888);
+    font-size: 0.9rem;
+}
+
+.rpt-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 12px;
+}
+
+.rpt-filter-row {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.rpt-cat-filter {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.rpt-cat-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.rpt-cat-title {
+    font-weight: 600;
+}
+
+.rpt-cat-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+    max-height: 180px;
+    overflow-y: auto;
+    padding: 8px 12px;
+    border: 1px solid var(--neutral-stroke-rest, #e0e0e0);
+    border-radius: 6px;
+}
+
+.rpt-filter-actions {
+    display: flex;
+    gap: 8px;
+}
+
+/* ---- report table ---------------------------------------------------------- */
+.report-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+}
+
+.report-table th,
+.report-table td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--neutral-stroke-rest, #e6e6e6);
+    white-space: nowrap;
+}
+
+.report-table thead th {
+    text-align: right;
+    font-weight: 600;
+    border-bottom: 2px solid var(--neutral-stroke-rest, #d0d0d0);
+}
+
+.report-table thead th.rpt-sortable {
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+
+.report-table thead th.rpt-sortable:hover {
+    color: var(--accent-foreground-rest, #0f6cbd);
+}
+
+.report-table .rpt-left {
+    text-align: left;
+}
+
+.report-table .rpt-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.report-table tbody tr:nth-child(even) td {
+    background: var(--neutral-fill-stealth-hover, #f3f3f3);
+}
+
+.report-table tbody tr:hover td {
+    background: var(--neutral-fill-stealth-active, #e9e9e9);
+}
+
+.report-table tfoot td {
+    font-weight: 700;
+    border-top: 2px solid var(--neutral-stroke-rest, #d0d0d0);
+    border-bottom: none;
+}

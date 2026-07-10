@@ -1,0 +1,146 @@
+@inherits LayoutComponentBase
+@inject IJSRuntime JS
+
+<FluentDesignTheme @bind-Mode="_themeMode" CustomColor="@_accentColor" />
+
+<AuthorizeView>
+    <Authorized>
+        <div class="finsight-shell theme-@(_selectedThemeName.ToLowerInvariant())">
+            <header class="finsight-header">
+                <img class="finsight-logo" src="images/FSIcon.png" alt="FinSight" />
+                <span class="finsight-brand">FinSight</span>
+                <span class="finsight-brand-sub">Analytics &amp; Forecasting</span>
+
+                <FluentSpacer />
+
+                <FluentSelect TOption="string" Width="150px"
+                              @bind-Value="SelectedThemeName"
+                              @bind-Value:after="PersistThemeAsync"
+                              AriaLabel="Theme selector">tea
+                    @foreach (var theme in _themes)
+                    {
+                        <FluentOption Value="@theme.Name">@theme.Name</FluentOption>
+                    }
+                </FluentSelect>
+
+                @{
+                    var fullName = context.User.FindFirst("FullName")?.Value ?? context.User.Identity?.Name ?? "User";
+                    var userName = context.User.Identity?.Name ?? "";
+                    var roles = string.Join(", ", context.User.FindAll(System.Security.Claims.ClaimTypes.Role).Select(c => c.Value));
+                }
+
+                <div class="finsight-avatar" id="finsight-avatar"
+                     @onmouseenter="() => _profileOpen = true"
+                     @onclick="() => _profileOpen = !_profileOpen">
+                    <FluentPersona ImageSize="36px" Initials="@Initials(fullName)" />
+                </div>
+
+                <FluentPopover AnchorId="finsight-avatar" @bind-Open="_profileOpen" Style="width: 280px;">
+                    <Header>
+                        <FluentLabel Typo="Typography.PaneHeader">@fullName</FluentLabel>
+                    </Header>
+                    <Body>
+                        <div class="finsight-profile-pop">
+                            <div><strong>Username:</strong> @userName</div>
+                            <div><strong>Security:</strong> @(string.IsNullOrWhiteSpace(roles) ? "None" : roles)</div>
+                            <FluentDivider Style="margin: 0.5rem 0;" />
+                            <FluentAnchor Href="/profile" Appearance="Appearance.Hypertext">View / edit profile</FluentAnchor>
+                            <form method="post" action="/auth/logout" style="margin-top: 0.5rem;">
+                                <AntiforgeryToken />
+                                <FluentButton Type="ButtonType.Submit" Appearance="Appearance.Neutral">Sign out</FluentButton>
+                            </form>
+                        </div>
+                    </Body>
+                </FluentPopover>
+            </header>
+
+            <div class="finsight-body">
+                <NavMenu />
+                <main class="finsight-content">
+                    @Body
+                </main>
+            </div>
+        </div>
+
+        <IdleTimeout />
+    </Authorized>
+    <NotAuthorized>
+        @Body
+    </NotAuthorized>
+</AuthorizeView>
+
+<div id="blazor-error-ui" data-nosnippet>
+    An unhandled error has occurred.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">🗙</span>
+</div>
+
+<FluentToastProvider />
+<FluentDialogProvider />
+<FluentTooltipProvider />
+<FluentMessageBarProvider />
+<FluentMenuProvider />
+
+@code {
+    private bool _profileOpen;
+
+    private DesignThemeModes _themeMode = DesignThemeModes.Light;
+    private string? _accentColor = "#BD8569";
+
+    private record AppTheme(string Name, DesignThemeModes Mode, string Color);
+
+    // The FinSight default theme uses the brand primary ramp as the accent;
+    // its header is additionally styled via the .theme-finsight CSS class.
+    private readonly List<AppTheme> _themes = new()
+    {
+        new("FinSight", DesignThemeModes.Light, "#BD8569"),
+        new("Light", DesignThemeModes.Light, "#0078D4"),
+        new("Dark", DesignThemeModes.Dark, "#2899F5"),
+        new("Forest", DesignThemeModes.Light, "#107C10"),
+    };
+
+    private string _selectedThemeName = "FinSight";
+
+    private string? SelectedThemeName
+    {
+        get => _selectedThemeName;
+        set => ApplyTheme(value ?? "FinSight");
+    }
+
+    private void ApplyTheme(string name)
+    {
+        var theme = _themes.FirstOrDefault(t => t.Name == name) ?? _themes[0];
+        _selectedThemeName = theme.Name;
+        _themeMode = theme.Mode;
+        _accentColor = theme.Color;
+    }
+
+    private const string ThemeStorageKey = "finsight-theme-name";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        var saved = await JS.InvokeAsync<string?>("localStorage.getItem", ThemeStorageKey);
+        if (!string.IsNullOrEmpty(saved) && saved != _selectedThemeName
+            && _themes.Any(t => t.Name == saved))
+        {
+            ApplyTheme(saved);
+            StateHasChanged();
+        }
+    }
+
+    private async Task PersistThemeAsync() =>
+        await JS.InvokeVoidAsync("localStorage.setItem", ThemeStorageKey, _selectedThemeName);
+
+    private static string Initials(string fullName)
+    {
+        var parts = fullName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return "U";
+        if (parts.Length == 1) return parts[0][..1].ToUpperInvariant();
+        return string.Concat(parts[0][..1], parts[^1][..1]).ToUpperInvariant();
+    }
+}

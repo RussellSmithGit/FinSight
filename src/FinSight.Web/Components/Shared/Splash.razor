@@ -1,0 +1,12 @@
+@* Full-screen splash / loading indicator shown while pages or auth are loading. *@
+<div class="finsight-splash">
+    <div class="finsight-splash__inner">
+        <FluentProgressRing />
+        <div class="finsight-splash__brand">FinSight</div>
+        <div class="finsight-splash__msg">@Message</div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Message { get; set; } = "Loading...";
+}

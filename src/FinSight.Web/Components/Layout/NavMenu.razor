@@ -1,0 +1,124 @@
+@* Collapsible side navigation. Collapse is driven by the chevron button pinned
+   at the bottom of the menu. When collapsed, only icons are shown. *@
+@inject PageAccessService PageAccess
+
+<div id="finsight-nav" class="@(_navExpanded ? "" : "nav-collapsed")">
+<FluentNavMenu Width="220" Collapsible="true" @bind-Expanded="_navExpanded" Title="Navigation">
+    @if (_show(PageKeys.Home))
+    {
+        <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Home())">Dashboard</FluentNavLink>
+    }
+
+    @if (_showAny(PageKeys.Import, PageKeys.Transactions, PageKeys.Categories, PageKeys.Links))
+    {
+        <FluentNavGroup Title="Bookkeeping" Expanded="true"
+                        Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ReceiptMoney())">
+            @if (_show(PageKeys.Import))
+            {
+                <FluentNavLink Href="/import" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ArrowUpload())">Import</FluentNavLink>
+            }
+            @if (_show(PageKeys.Transactions))
+            {
+                <FluentNavLink Href="/transactions" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ReceiptMoney())">Transactions</FluentNavLink>
+            }
+            @if (_show(PageKeys.Categories))
+            {
+                <FluentNavLink Href="/categories" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Tag())">Categories</FluentNavLink>
+            }
+            @if (_show(PageKeys.Links))
+            {
+                <FluentNavLink Href="/links" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Link())">Payment Links</FluentNavLink>
+            }
+        </FluentNavGroup>
+    }
+
+    @if (_showAny(PageKeys.Assets, PageKeys.AssetsDivision))
+    {
+        <FluentNavGroup Title="Assets" Expanded="true"
+                        Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.BuildingBank())">
+            @if (_show(PageKeys.Assets))
+            {
+                <FluentNavLink Href="/assets" Match="NavLinkMatch.All" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.BuildingBank())">Overview</FluentNavLink>
+            }
+            @if (_show(PageKeys.AssetsDivision))
+            {
+                <FluentNavLink Href="/assets/division" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.PeopleMoney())">Asset Division</FluentNavLink>
+            }
+        </FluentNavGroup>
+    }
+
+    @if (_showAny(PageKeys.Reports, PageKeys.ReportsAnnual, PageKeys.ReportsSpousalSupport, PageKeys.Reports401k))
+    {
+        <FluentNavGroup Title="Reports" Expanded="true"
+                        Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.DocumentPdf())">
+            @if (_show(PageKeys.Reports))
+            {
+                <FluentNavLink Href="/reports" Match="NavLinkMatch.All" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.DocumentPdf())">Overview</FluentNavLink>
+            }
+            @if (_show(PageKeys.ReportsAnnual))
+            {
+                <FluentNavLink Href="/reports/annual" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.DataPie())">Annual Estimate</FluentNavLink>
+            }
+            @if (_show(PageKeys.ReportsSpousalSupport))
+            {
+                <FluentNavLink Href="/reports/spousal" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Calculator())">Spousal Support</FluentNavLink>
+            }
+            @if (_show(PageKeys.Reports401k))
+            {
+                <FluentNavLink Href="/reports/401k" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.PeopleMoney())">Retirement What-If</FluentNavLink>
+            }
+        </FluentNavGroup>
+    }
+
+    @if (_show(PageKeys.Profile))
+    {
+        <FluentNavGroup Title="Account &amp; Admin" Expanded="true"
+                        Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Person())">
+            <FluentNavLink Href="/profile" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Person())">Profile</FluentNavLink>
+            <AuthorizeView Roles="Administrator">
+                <FluentNavLink Href="/admin/security" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ShieldKeyhole())">Security Admin</FluentNavLink>
+                <FluentNavLink Href="/admin/users" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.PeopleTeam())">User Admin</FluentNavLink>
+            </AuthorizeView>
+        </FluentNavGroup>
+    }
+</FluentNavMenu>
+    <div class="nav-collapse-footer">
+        <FluentButton Appearance="Appearance.Stealth"
+                      Title="@(_navExpanded ? "Collapse menu" : "Expand menu")"
+                      aria-label="@(_navExpanded ? "Collapse menu" : "Expand menu")"
+                      OnClick="ToggleNav">
+            @if (_navExpanded)
+            {
+                <FluentIcon Value="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronLeft())" />
+            }
+            else
+            {
+                <FluentIcon Value="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronRight())" />
+            }
+        </FluentButton>
+    </div>
+</div>
+
+@code {
+    private readonly HashSet<string> _allowed = new();
+    private bool _loaded;
+    private bool _navExpanded = true;
+
+    private bool _show(string pageKey) => _loaded && _allowed.Contains(pageKey);
+
+    private bool _showAny(params string[] pageKeys) => _loaded && pageKeys.Any(_allowed.Contains);
+
+    private void ToggleNav() => _navExpanded = !_navExpanded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        foreach (var key in PageKeys.DisplayNames.Keys)
+        {
+            if (await PageAccess.CanViewAsync(key))
+            {
+                _allowed.Add(key);
+            }
+        }
+        _loaded = true;
+    }
+}

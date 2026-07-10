@@ -1,0 +1,108 @@
+.cat-page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.cat-toolbar {
+    display: flex;
+    gap: 8px;
+}
+
+.cat-swatch {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border: 1px solid var(--neutral-stroke-rest, #ccc);
+    vertical-align: middle;
+    margin-right: 8px;
+}
+
+.cat-name {
+    vertical-align: middle;
+}
+
+.cat-field {
+    margin-top: 0.75rem;
+}
+
+.cat-new-parent {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+
+.cat-color-label {
+    display: block;
+    font-size: 0.85rem;
+    font-weight: 600;
+    margin-bottom: 0.25rem;
+}
+
+.cat-color {
+    width: 60px;
+    height: 34px;
+    border: 1px solid var(--neutral-stroke-rest, #ccc);
+    border-radius: 4px;
+    background: none;
+    cursor: pointer;
+}
+
+.cat-color-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+/* The categories grid takes most of the width; the edit form is narrower.
+   These target FluentCard's rendered <fluent-card> element, which does not carry
+   this component's scope attribute, so the rules live in global app.css instead. */
+.cat-grid ::deep .fluent-data-grid-row:hover {
+    background: color-mix(in srgb, var(--app-brand, #0f6cbd) 16%, transparent);
+}
+
+.cat-grid-clickable ::deep .fluent-data-grid-row:hover {
+    cursor: pointer;
+}
+
+.cat-grid ::deep .fluent-data-grid-row.cat-row-selected {
+    background: color-mix(in srgb, var(--app-brand, #0f6cbd) 28%, transparent);
+}
+
+/* Inline click-to-edit cells on the per-category transactions grid (mirrors Transactions.razor). */
+.cat-inline-display {
+    display: inline-block;
+    max-width: 100%;
+    border: 1px solid transparent;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    padding: 4px 8px;
+    border-radius: var(--control-corner-radius, 4px);
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cat-inline-display:hover,
+.cat-inline-display:focus-visible {
+    border-color: var(--neutral-stroke-rest, #c0c0c0);
+    background: var(--neutral-fill-stealth-hover, rgba(0, 0, 0, 0.04));
+}
+
+.cat-inline-select {
+    width: 100%;
+    max-width: 100%;
+    padding: 4px 6px;
+    font: inherit;
+    color: inherit;
+    background: var(--neutral-fill-input-rest, #fff);
+    border: 1px solid var(--accent-fill-rest, #3e4967);
+    border-radius: var(--control-corner-radius, 4px);
+}

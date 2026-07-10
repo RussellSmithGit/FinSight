@@ -1,0 +1,259 @@
+@page "/reports/spousal"
+@attribute [Authorize]
+@implements IAsyncDisposable
+@using FinSight.Web.Services
+@inject SpousalSupportPdfService Pdf
+@inject IJSRuntime JS
+
+<PageTitle>Spousal Support · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.ReportsSpousalSupport">
+<div class="ss-page-head">
+    <h1>Spousal Support What-If</h1>
+    @if (IsValid)
+    {
+        <div class="ss-toolbar">
+            <FluentButton Appearance="Appearance.Neutral" OnClick="OpenPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open PDF</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" OnClick="DownloadPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ArrowDownload())">Download PDF</FluentButton>
+        </div>
+    }
+</div>
+
+<FluentStack Orientation="Orientation.Vertical" VerticalGap="16">
+
+    @* ---------------------------------------------------------------- Assumptions *@
+    <FluentCard>
+        <div class="ss-card-header">
+            <FluentLabel Typo="Typography.H5">Assumptions</FluentLabel>
+        </div>
+        <div class="ss-inputs">
+            <FluentNumberField TValue="decimal?" @bind-Value="_annual" @bind-Value:after="Recalc"
+                               Label="Annual support amount" Placeholder="0.00" Style="width:200px;" />
+            <FluentNumberField TValue="int?" @bind-Value="_years" @bind-Value:after="Recalc"
+                               Label="Number of years" Placeholder="0" Min="0" Max="60" Style="width:160px;" />
+            <FluentNumberField TValue="decimal?" @bind-Value="_lowRate" @bind-Value:after="Recalc"
+                               Label="Low rate (%)" Step="0.25m" Style="width:160px;" />
+            <FluentNumberField TValue="decimal?" @bind-Value="_highRate" @bind-Value:after="Recalc"
+                               Label="High rate (%)" Step="0.25m" Style="width:160px;" />
+            <FluentNumberField TValue="decimal?" @bind-Value="_partialPct" @bind-Value:after="Recalc"
+                               Label="Partial lump-sum share (%)" Min="0" Max="100" Step="5m" Style="width:200px;" />
+        </div>
+    </FluentCard>
+
+    @if (!IsValid)
+    {
+        <FluentCard>
+            <div class="ss-empty">Enter an annual support amount and a number of years to see the scenarios.</div>
+        </FluentCard>
+    }
+    else
+    {
+        @* ---------------------------------------------------------------- Total obligation *@
+        <FluentCard>
+            <div class="ss-card-header">
+                <FluentLabel Typo="Typography.H5">Total obligation (as scheduled)</FluentLabel>
+            </div>
+            <div class="ss-total">
+                <span class="ss-total-amt">@Money(TotalNominal)</span>
+                <span class="ss-hint">@Money(MonthlyPayment)/month &times; 12 &times; @_years!.Value years, paid over time (not discounted)</span>
+            </div>
+        </FluentCard>
+
+        @* ---------------------------------------------------------------- Full lump sum *@
+        <FluentCard>
+            <div class="ss-card-header">
+                <FluentLabel Typo="Typography.H5">Scenario 1 &mdash; Full lump-sum buyout</FluentLabel>
+            </div>
+            <p class="ss-note">
+                A lump sum given <strong>now</strong> that, invested at the given rate, would yield the same as paying
+                @Money(MonthlyPayment)/month &times; 12 months &times; @_years!.Value years
+                (@Money(TotalNominal) total). Because the fund earns interest before each monthly payment is due,
+                the lump is <em>less</em> than the scheduled total.
+            </p>
+            <table class="ss-table">
+                <thead>
+                    <tr>
+                        <th>Rate scenario</th>
+                        <th class="num">Rate</th>
+                        <th class="num">Lump sum today</th>
+                        <th class="num">Savings vs. total</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var s in RateScenarios)
+                    {
+                        var lump = FullLump(s.Rate);
+                        <tr>
+                            <td>@s.Label</td>
+                            <td class="num">@Pct(s.Rate)</td>
+                            <td class="num ss-strong">@Money(lump)</td>
+                            <td class="num ss-save">@Money(TotalNominal - lump)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </FluentCard>
+
+        @* ---------------------------------------------------------------- Partial lump sum *@
+        <FluentCard>
+            <div class="ss-card-header">
+                <FluentLabel Typo="Typography.H5">Scenario 2 &mdash; @PctWhole(PartialShare) lump now + remainder paid monthly</FluentLabel>
+            </div>
+            <p class="ss-note">
+                Pay @PctWhole(PartialShare) of the obligation as a lump sum today and keep paying the
+                remaining @Money(RemainingMonthly)/month for @_years!.Value years
+                (@PctWhole(1 - PartialShare) of the original amount).
+            </p>
+            <div class="ss-remaining">
+                New monthly amount: <strong>@Money(RemainingMonthly)</strong>
+                &nbsp;·&nbsp; Annual amount: <strong>@Money(RemainingMonthly * 12m)</strong>
+            </div>
+            <table class="ss-table">
+                <thead>
+                    <tr>
+                        <th>Rate scenario</th>
+                        <th class="num">Rate</th>
+                        <th class="num">Lump sum today</th>
+                        <th class="num">Total you'd pay</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var s in RateScenarios)
+                    {
+                        var lump = PartialLump(s.Rate);
+                        var remainingNominal = RemainingMonthly * Months;
+                        <tr>
+                            <td>@s.Label</td>
+                            <td class="num">@Pct(s.Rate)</td>
+                            <td class="num ss-strong">@Money(lump)</td>
+                            <td class="num">@Money(lump + remainingNominal)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </FluentCard>
+    }
+
+</FluentStack>
+</RequirePage>
+
+@code {
+    private decimal? _annual;
+    private int? _years;
+    private decimal? _lowRate = 3m;
+    private decimal? _highRate = 9m;
+    private decimal? _partialPct = 50m;
+
+    private bool IsValid => _annual is > 0m && _years is > 0;
+
+    private decimal Annual => _annual ?? 0m;
+    private int Years => _years ?? 0;
+
+    // The fixed monthly support payment: 1/12 of the annual amount.
+    private decimal MonthlyPayment => Annual / 12m;
+    private int Months => Years * 12;
+
+    // Fraction of the obligation taken as a lump sum (0..1).
+    private decimal PartialShare => Math.Clamp((_partialPct ?? 0m) / 100m, 0m, 1m);
+
+    private decimal TotalNominal => MonthlyPayment * Months;
+    private decimal RemainingMonthly => MonthlyPayment * (1 - PartialShare);
+
+    // Five evenly-spaced rates from the low to the high input, labelled at the
+    // low / middle / high points as Conservative / Typical / Aggressive.
+    private IReadOnlyList<(string Label, decimal Rate)> RateScenarios
+    {
+        get
+        {
+            var low = _lowRate ?? 0m;
+            var high = _highRate ?? 0m;
+            var step = (high - low) / 4m;
+            var labels = new[] { "Conservative", "", "Typical", "", "Aggressive" };
+            var list = new List<(string, decimal)>(5);
+            for (var i = 0; i < 5; i++)
+            {
+                list.Add((labels[i], low + step * i));
+            }
+            return list;
+        }
+    }
+
+    // Present value of $1/month for the whole schedule, discounted at the annual rate
+    // compounded monthly (ordinary annuity — payments at the end of each month).
+    private decimal AnnuityFactor(decimal annualRatePct)
+    {
+        if (Months <= 0) return 0m;
+        var i = (double)(annualRatePct / 100m) / 12d; // monthly rate
+        double factor = Math.Abs(i) < 1e-9
+            ? Months
+            : (1 - Math.Pow(1 + i, -Months)) / i;
+        return (decimal)factor;
+    }
+
+    // Lump sum today equivalent to the full monthly schedule.
+    private decimal FullLump(decimal annualRatePct) => Math.Round(MonthlyPayment * AnnuityFactor(annualRatePct), 2);
+
+    // Lump sum today for the bought-out share; the rest is still paid monthly.
+    private decimal PartialLump(decimal annualRatePct) => Math.Round(FullLump(annualRatePct) * PartialShare, 2);
+
+    private void Recalc() => StateHasChanged();
+
+    private static string Money(decimal value) => value.ToString("C2");
+    private static string Pct(decimal ratePct) => (ratePct / 100m).ToString("P2");
+    private static string PctWhole(decimal fraction) => fraction.ToString("P0");
+
+    // ---- PDF export (server-side QuestPDF, streamed to the browser; no print dialog) ----
+
+    private IJSObjectReference? _pdfModule;
+
+    private SpousalSupportPdfModel BuildPdfModel()
+    {
+        var fullRows = RateScenarios
+            .Select(s => new SpousalPdfFullRow(s.Label, s.Rate, FullLump(s.Rate), TotalNominal - FullLump(s.Rate)))
+            .ToList();
+
+        var partialRows = RateScenarios
+            .Select(s =>
+            {
+                var lump = PartialLump(s.Rate);
+                return new SpousalPdfPartialRow(s.Label, s.Rate, lump, lump + RemainingMonthly * Months);
+            })
+            .ToList();
+
+        return new SpousalSupportPdfModel(
+            Annual, MonthlyPayment, Years, TotalNominal, PartialShare, RemainingMonthly, fullRows, partialRows);
+    }
+
+    private async Task<IJSObjectReference> PdfModuleAsync() =>
+        _pdfModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/pdf.js");
+
+    private async Task DownloadPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("downloadFromStream",
+            $"FinSight-Spousal-Support-{DateTime.Now:yyyyMMdd}.pdf", streamRef);
+    }
+
+    private async Task OpenPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("openFromStream", streamRef);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_pdfModule is not null)
+        {
+            try { await _pdfModule.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+}

@@ -1,0 +1,32 @@
+/* The FluentNavMenu renders its own collapse hamburger (.expander). We hide it
+   and drive collapse from our own chevron button pinned at the bottom of the menu. */
+#finsight-nav ::deep .expander {
+    display: none !important;
+}
+
+/* Full-height nav so the collapse chevron can sit at the bottom. */
+#finsight-nav {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    border-right: 1px solid var(--app-header-border);
+}
+
+/* Let the menu take the available space; the footer is pinned beneath it. */
+#finsight-nav ::deep .fluent-nav-menu {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.nav-collapse-footer {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: auto;
+    padding: 0.35rem;
+    border-top: 1px solid var(--app-header-border);
+}
+
+/* When collapsed the menu is icon-width, so center the chevron. */
+#finsight-nav.nav-collapsed .nav-collapse-footer {
+    justify-content: center;
+}

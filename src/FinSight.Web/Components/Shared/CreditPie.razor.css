@@ -1,0 +1,22 @@
+.credit-pie {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.credit-pie-empty {
+    padding: 1rem 0.6rem;
+    color: var(--neutral-foreground-hint);
+    font-size: var(--type-ramp-base-font-size);
+}
+
+.credit-pie-svg {
+    width: 160px;
+    height: 160px;
+    flex: 0 0 auto;
+}
+
+.credit-pie-svg path {
+    stroke: var(--neutral-layer-1, #fff);
+    stroke-width: 0.01;
+}

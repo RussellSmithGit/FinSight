@@ -1,0 +1,294 @@
+@page "/profile"
+@attribute [Authorize]
+@inject IUserRepository Users
+@inject AuthenticationStateProvider AuthState
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>Profile · FinSight</PageTitle>
+
+<h1>My Profile</h1>
+
+@if (_user is null)
+{
+    <Splash Message="Loading profile..." />
+}
+else
+{
+    <FluentGrid Spacing="3">
+        <FluentGridItem xs="12" md="6">
+            <FluentCard>
+                <FluentLabel Typo="Typography.H5">Account</FluentLabel>
+                <EditForm Model="_profile" OnValidSubmit="UpdateProfileAsync">
+                    <DataAnnotationsValidator />
+                    <div class="profile-field">
+                        <FluentTextField @bind-Value="_profile.FullName" Label="Full name" Required="true" />
+                    </div>
+
+                    @if (_profileMessage is not null)
+                    {
+                        <FluentMessageBar Intent="_profileSuccess ? MessageIntent.Success : MessageIntent.Error" AllowDismiss="true">
+                            @_profileMessage
+                        </FluentMessageBar>
+                    }
+
+                    <FluentButton Type="ButtonType.Submit" Appearance="Appearance.Accent" Style="margin-top:0.75rem;">
+                        Save name
+                    </FluentButton>
+                </EditForm>
+
+                <p style="margin-top:1rem;"><strong>Username:</strong> @_user.UserName</p>
+                <p><strong>Email:</strong> @_user.Email</p>
+                <p>
+                    <strong>Security levels:</strong>
+                    @(_user.SecurityLevels.Count == 0
+                        ? "None"
+                        : string.Join(", ", _user.SecurityLevels.Select(s => s.Name)))
+                </p>
+            </FluentCard>
+        </FluentGridItem>
+
+        <FluentGridItem xs="12" md="6">
+            <FluentCard>
+                <FluentLabel Typo="Typography.H5">Change password</FluentLabel>
+                <EditForm Model="_pwd" OnValidSubmit="ChangePasswordAsync">
+                    <DataAnnotationsValidator />
+                    <div class="profile-field">
+                        <FluentTextField @bind-Value="_pwd.Current" TextFieldType="TextFieldType.Password"
+                                         Label="Current password" Required="true" />
+                    </div>
+                    <div class="profile-field">
+                        <FluentTextField @bind-Value="_pwd.New" TextFieldType="TextFieldType.Password"
+                                         Label="New password" Required="true" />
+                    </div>
+                    <div class="profile-field">
+                        <FluentTextField @bind-Value="_pwd.Confirm" TextFieldType="TextFieldType.Password"
+                                         Label="Confirm new password" Required="true" />
+                    </div>
+
+                    @if (_message is not null)
+                    {
+                        <FluentMessageBar Intent="_success ? MessageIntent.Success : MessageIntent.Error" AllowDismiss="true">
+                            @_message
+                        </FluentMessageBar>
+                    }
+
+                    <FluentButton Type="ButtonType.Submit" Appearance="Appearance.Accent" Style="margin-top:0.75rem;">
+                        Update password
+                    </FluentButton>
+                </EditForm>
+            </FluentCard>
+        </FluentGridItem>
+
+        <FluentGridItem xs="12">
+            <FluentCard>
+                <div class="passkey-head">
+                    <FluentLabel Typo="Typography.H5">Passkeys</FluentLabel>
+                    <FluentButton Appearance="Appearance.Accent" OnClick="AddPasskeyAsync" Disabled="_passkeyBusy">
+                        @(_passkeyBusy ? "Waiting…" : "Add a passkey")
+                    </FluentButton>
+                </div>
+
+                <p class="passkey-hint">
+                    Passkeys let you sign in without a password using your device's fingerprint, face,
+                    PIN, or a security key.
+                </p>
+
+                @if (_passkeyMessage is not null)
+                {
+                    <FluentMessageBar Intent="_passkeySuccess ? MessageIntent.Success : MessageIntent.Error" AllowDismiss="true">
+                        @_passkeyMessage
+                    </FluentMessageBar>
+                }
+
+                @if (_passkeys.Count == 0)
+                {
+                    <p class="passkey-empty">No passkeys registered yet.</p>
+                }
+                else
+                {
+                    <FluentDataGrid Items="_passkeys.AsQueryable()" GridTemplateColumns="2fr 1.5fr 1.5fr 0.6fr" Style="margin-top:0.5rem;">
+                        <PropertyColumn Title="Name" Property="@(p => p.DisplayName)" />
+                        <TemplateColumn Title="Added">
+                            @context.CreatedUtc.ToLocalTime().ToString("g")
+                        </TemplateColumn>
+                        <TemplateColumn Title="Last used">
+                            @(context.LastUsedUtc is null ? "Never" : context.LastUsedUtc.Value.ToLocalTime().ToString("g"))
+                        </TemplateColumn>
+                        <TemplateColumn Title="">
+                            <FluentButton Appearance="Appearance.Stealth" Title="Delete passkey"
+                                          OnClick="@(() => DeletePasskeyAsync(context.PasskeyId))">
+                                <FluentIcon Value="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Delete())" />
+                            </FluentButton>
+                        </TemplateColumn>
+                    </FluentDataGrid>
+                }
+            </FluentCard>
+        </FluentGridItem>
+    </FluentGrid>
+}
+
+@code {
+    private AppUser? _user;
+    private readonly ProfileModel _profile = new();
+    private string? _profileMessage;
+    private bool _profileSuccess;
+    private readonly PasswordModel _pwd = new();
+    private string? _message;
+    private bool _success;
+
+    private List<PasskeyCredential> _passkeys = new();
+    private IJSObjectReference? _module;
+    private bool _passkeyBusy;
+    private string? _passkeyMessage;
+    private bool _passkeySuccess;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (int.TryParse(idClaim, out var userId))
+        {
+            _user = await Users.GetByIdAsync(userId);
+            if (_user is not null)
+            {
+                _profile.FullName = _user.FullName;
+                await LoadPasskeysAsync();
+            }
+        }
+    }
+
+    private async Task LoadPasskeysAsync()
+    {
+        if (_user is null) return;
+        _passkeys = (await Users.GetPasskeysByUserAsync(_user.UserId)).ToList();
+    }
+
+    private async Task<IJSObjectReference> ModuleAsync()
+        => _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/passkey.js");
+
+    private async Task AddPasskeyAsync()
+    {
+        if (_user is null) return;
+        _passkeyMessage = null;
+        _passkeyBusy = true;
+        try
+        {
+            var module = await ModuleAsync();
+            var name = $"{_user.UserName} · {DateTime.Now:MMM d, yyyy}";
+            await module.InvokeAsync<bool>("register", name);
+            await LoadPasskeysAsync();
+            _passkeySuccess = true;
+            _passkeyMessage = "Passkey registered. You can now sign in with it.";
+        }
+        catch (JSException)
+        {
+            _passkeySuccess = false;
+            _passkeyMessage = "Passkey registration was cancelled or is not supported on this device.";
+        }
+        catch (Exception)
+        {
+            _passkeySuccess = false;
+            _passkeyMessage = "Could not register the passkey. Please try again.";
+        }
+        finally
+        {
+            _passkeyBusy = false;
+        }
+    }
+
+    private async Task DeletePasskeyAsync(int passkeyId)
+    {
+        if (_user is null) return;
+        _passkeyMessage = null;
+        var ok = await Users.DeletePasskeyAsync(passkeyId, _user.UserId);
+        if (ok)
+        {
+            await LoadPasskeysAsync();
+            _passkeySuccess = true;
+            _passkeyMessage = "Passkey removed.";
+        }
+        else
+        {
+            _passkeySuccess = false;
+            _passkeyMessage = "Could not remove the passkey.";
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is not null)
+        {
+            try { await _module.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private async Task UpdateProfileAsync()
+    {
+        _profileMessage = null;
+        if (_user is null) return;
+
+        var name = _profile.FullName?.Trim() ?? string.Empty;
+        if (name.Length == 0)
+        {
+            _profileSuccess = false;
+            _profileMessage = "Full name is required.";
+            return;
+        }
+
+        var ok = await Users.UpdateProfileAsync(_user.UserId, name);
+        _profileSuccess = ok;
+        if (ok)
+        {
+            _user.FullName = name;
+            _profile.FullName = name;
+            _profileMessage = "Name updated. The header will show the new name after your next sign-in.";
+        }
+        else
+        {
+            _profileMessage = "Could not update your name.";
+        }
+    }
+
+    private async Task ChangePasswordAsync()
+    {
+        _message = null;
+        if (_user is null) return;
+
+        if (_pwd.New != _pwd.Confirm)
+        {
+            _success = false;
+            _message = "New password and confirmation do not match.";
+            return;
+        }
+
+        var ok = await Users.ChangePasswordAsync(_user.UserId, _pwd.Current, _pwd.New);
+        _success = ok;
+        _message = ok ? "Password updated." : "Current password is incorrect.";
+        if (ok)
+        {
+            _pwd.Current = _pwd.New = _pwd.Confirm = string.Empty;
+        }
+    }
+
+    private sealed class ProfileModel
+    {
+        [System.ComponentModel.DataAnnotations.Required]
+        [System.ComponentModel.DataAnnotations.MaxLength(200)]
+        public string FullName { get; set; } = string.Empty;
+    }
+
+    private sealed class PasswordModel
+    {
+        [System.ComponentModel.DataAnnotations.Required]
+        public string Current { get; set; } = string.Empty;
+
+        [System.ComponentModel.DataAnnotations.Required]
+        [System.ComponentModel.DataAnnotations.MinLength(8)]
+        public string New { get; set; } = string.Empty;
+
+        [System.ComponentModel.DataAnnotations.Required]
+        public string Confirm { get; set; } = string.Empty;
+    }
+}

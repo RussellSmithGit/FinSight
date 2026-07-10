@@ -1,0 +1,30 @@
+@inject PageAccessService PageAccess
+
+@if (!_checked)
+{
+    <Splash Message="Checking access..." />
+}
+else if (_allowed)
+{
+    @ChildContent
+}
+else
+{
+    <FluentMessageBar Title="Access denied" Intent="MessageIntent.Error" AllowDismiss="false">
+        You do not have permission to view this page. Contact an administrator if you believe this is a mistake.
+    </FluentMessageBar>
+}
+
+@code {
+    [Parameter, EditorRequired] public string PageKey { get; set; } = string.Empty;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool _checked;
+    private bool _allowed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _allowed = await PageAccess.CanViewAsync(PageKey);
+        _checked = true;
+    }
+}

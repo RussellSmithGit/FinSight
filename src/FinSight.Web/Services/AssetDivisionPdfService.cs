@@ -187,13 +187,13 @@ public sealed class AssetDivisionPdfService
                     if (p.LiquidSlices.Count > 0)
                     {
                         ComposePersonSection(col, p.UserName, "Liquid, semi-liquid & stock",
-                            p.LiquidTotal, p.LiquidSlices, liquidGroups);
+                            p.LiquidTotal, p.LiquidPctOfTotal, p.LiquidSlices, liquidGroups);
                     }
 
                     if (p.PhysicalSlices.Count > 0)
                     {
                         ComposePersonSection(col, p.UserName, "Physical assets",
-                            p.PhysicalTotal, p.PhysicalSlices, physicalGroups);
+                            p.PhysicalTotal, p.PhysicalPctOfTotal, p.PhysicalSlices, physicalGroups);
                     }
                 }
             }
@@ -208,6 +208,7 @@ public sealed class AssetDivisionPdfService
         string userName,
         string sectionTitle,
         decimal total,
+        decimal pctOfTotal,
         IReadOnlyList<AssetDivisionPdfSlice> slices,
         IReadOnlyList<AssetDivisionPdfAssetGroup> groups)
     {
@@ -220,7 +221,7 @@ public sealed class AssetDivisionPdfService
 
                 person.Item().Text($"Breakdown for {userName}")
                     .FontSize(13).Bold().FontColor(HeadColor);
-                person.Item().Text($"{sectionTitle} — {total.ToString("C0", CultureInfo.CurrentCulture)}")
+                person.Item().Text($"{sectionTitle} — {total.ToString("C0", CultureInfo.CurrentCulture)} ({pctOfTotal.ToString("P1", CultureInfo.CurrentCulture)})")
                     .FontSize(11).SemiBold().FontColor("#555555");
 
                 // Pie + by-type legend.
@@ -261,10 +262,17 @@ public sealed class AssetDivisionPdfService
 
                 var hasExcluded = groups.SelectMany(g => g.CashAssets).Any(a => a.Excluded)
                     || groups.SelectMany(g => g.StockAssets).Any(a => a.Excluded);
+                var hasAssignedToPerson = groups.SelectMany(g => g.CashAssets).Any(a => a.Excluded && a.Amount > 0m)
+                    || groups.SelectMany(g => g.StockAssets).Any(a => a.Excluded && a.Amount > 0m);
                 if (hasExcluded)
                 {
-                    person.Item().Text("‡ Not included in the 50/50 division — assigned outright (100%) to this person.")
+                    person.Item().Text("† Not included in the split calculation.")
                         .FontSize(8).Italic().FontColor("#B45309");
+                }
+                if (hasAssignedToPerson)
+                {
+                    person.Item().Text("‡ Assigned to this person.")
+                        .FontSize(8).Italic().FontColor("#6B7280");
                 }
             });
         });
@@ -296,6 +304,12 @@ public sealed class AssetDivisionPdfService
             .Text(shares is null ? "" : shares.Value.ToString(decimals ? "N2" : "N0", CultureInfo.CurrentCulture));
     }
 
+    private static void ShareTotalCell(TableDescriptor table, decimal shares)
+    {
+        table.Cell().Element(TotalBorder).AlignRight()
+            .Text(shares.ToString("N2", CultureInfo.CurrentCulture)).Bold();
+    }
+
     private static void ComposeCashAssetTable(TableDescriptor table, IReadOnlyList<AssetDivisionPdfCashAssetRow> rows)
     {
         table.ColumnsDefinition(c =>
@@ -315,10 +329,13 @@ public sealed class AssetDivisionPdfService
         });
 
         var zebra = false;
-        foreach (var row in rows.OrderByDescending(x => x.Amount))
+        foreach (var row in rows
+            .OrderByDescending(x => x.Amount)
+            .ThenByDescending(x => x.Percent)
+            .ThenByDescending(x => x.AssetTotal))
         {
             var bg = zebra ? ZebraColor : "#FFFFFF";
-            AssetNameCell(table, row.AssetName, row.Excluded, bg);
+            AssetNameCell(table, row.AssetName, row.Excluded, row.Excluded && row.Amount > 0m, bg);
             MoneyCell(table, row.AssetTotal, bg);
             PercentCell(table, row.Percent, bg);
             MoneyCell(table, row.Amount, bg);
@@ -326,9 +343,12 @@ public sealed class AssetDivisionPdfService
         }
 
         table.Cell().Element(TotalBorder).Text("Total").Bold();
-        table.Cell().Element(TotalBorder).Text("");
-        table.Cell().Element(TotalBorder).Text("");
-        MoneyTotalCell(table, rows.Sum(x => x.Amount));
+        var totalAssetValue = rows.Sum(x => x.AssetTotal);
+        var totalAmount = rows.Sum(x => x.Amount);
+        MoneyTotalCell(table, totalAssetValue);
+        table.Cell().Element(TotalBorder).AlignRight()
+            .Text((totalAssetValue > 0m ? totalAmount / totalAssetValue : 0m).ToString("P1", CultureInfo.CurrentCulture)).Bold();
+        MoneyTotalCell(table, totalAmount);
     }
 
     private static void ComposeStockAssetTable(TableDescriptor table, IReadOnlyList<AssetDivisionPdfStockAssetRow> rows)
@@ -352,10 +372,13 @@ public sealed class AssetDivisionPdfService
         });
 
         var zebra = false;
-        foreach (var row in rows.OrderByDescending(x => x.Amount))
+        foreach (var row in rows
+            .OrderByDescending(x => x.Amount)
+            .ThenByDescending(x => x.Percent)
+            .ThenByDescending(x => x.MaritalShares * x.SharePrice))
         {
             var bg = zebra ? ZebraColor : "#FFFFFF";
-            AssetNameCell(table, row.AssetName, row.Excluded, bg);
+            AssetNameCell(table, row.AssetName, row.Excluded, row.Excluded && row.Amount > 0m, bg);
             ShareCell(table, row.MaritalShares, bg);
             PercentCell(table, row.Percent, bg);
             ShareCell(table, row.PersonShares, bg);
@@ -364,10 +387,15 @@ public sealed class AssetDivisionPdfService
         }
 
         table.Cell().Element(TotalBorder).Text("Total").Bold();
-        table.Cell().Element(TotalBorder).Text("");
-        table.Cell().Element(TotalBorder).Text("");
-        table.Cell().Element(TotalBorder).Text("");
-        MoneyTotalCell(table, rows.Sum(x => x.Amount));
+        var totalMaritalShares = rows.Sum(x => x.MaritalShares);
+        var totalPersonShares = rows.Sum(x => x.PersonShares);
+        var totalAssetValue = rows.Sum(x => x.MaritalShares * x.SharePrice);
+        var totalAmount = rows.Sum(x => x.Amount);
+        ShareTotalCell(table, totalMaritalShares);
+        table.Cell().Element(TotalBorder).AlignRight()
+            .Text((totalAssetValue > 0m ? totalAmount / totalAssetValue : 0m).ToString("P1", CultureInfo.CurrentCulture)).Bold();
+        ShareTotalCell(table, totalPersonShares);
+        MoneyTotalCell(table, totalAmount);
     }
 
     private static string StockGroupTitle(AssetDivisionPdfAssetGroup group)
@@ -380,14 +408,18 @@ public sealed class AssetDivisionPdfService
               (stock!.SharePriceAsOf is { } date ? $" as of {date.ToString("yyyy-MM-dd", CultureInfo.CurrentCulture)}" : "");
     }
 
-    private static void AssetNameCell(TableDescriptor table, string name, bool excluded, string bg)
+    private static void AssetNameCell(TableDescriptor table, string name, bool notIncludedInSplit, bool assignedToPerson, string bg)
     {
         table.Cell().Background(bg).Element(BodyBorder).Text(t =>
         {
             t.Span(name);
-            if (excluded)
+            if (notIncludedInSplit)
             {
-                t.Span("  ‡").Bold().FontColor("#B45309");
+                t.Span("  †").Bold().FontColor("#B45309");
+            }
+            if (assignedToPerson)
+            {
+                t.Span(" ‡").Bold().FontColor("#6B7280");
             }
         });
     }

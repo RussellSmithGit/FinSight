@@ -17,11 +17,13 @@ public sealed record AssetDivisionPdfUserRow(
 
 /// <summary>One person's holdings: two by-type pies (liquid/semi/stock and physical) plus the assets they receive.</summary>
 public sealed record AssetDivisionPdfPersonBreakdown(
-    string UserName, string Color, decimal Total,
+    string UserName, string Color, decimal Total, decimal PctOfTotal,
     IReadOnlyList<AssetDivisionPdfSlice> LiquidSlices,
     IReadOnlyList<AssetDivisionPdfSlice> PhysicalSlices,
     decimal LiquidTotal,
+    decimal LiquidPctOfTotal,
     decimal PhysicalTotal,
+    decimal PhysicalPctOfTotal,
     IReadOnlyList<AssetDivisionPdfPersonAssetRow> Assets,
     IReadOnlyList<AssetDivisionPdfAssetGroup> AssetGroups);
 

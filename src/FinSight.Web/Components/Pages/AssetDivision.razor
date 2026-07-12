@@ -374,8 +374,10 @@ else
                     LiquidSlices: BuildCategorySlices(u.UserId, LiquidCategoryKinds),
                     PhysicalSlices: BuildCategorySlices(u.UserId, PhysicalCategoryKinds),
                     Total: UserTotalValue(u.UserId)))
-                .Where(p => p.LiquidSlices.Count > 0 || p.PhysicalSlices.Count > 0)
                 .ToList();
+            var grandTotal = people.Sum(p => p.Total);
+            var liquidGrandTotal = people.Sum(p => p.LiquidSlices.Sum(s => s.Value));
+            var physicalGrandTotal = people.Sum(p => p.PhysicalSlices.Sum(s => s.Value));
         }
         @if (people.Count == 0)
         {
@@ -390,7 +392,7 @@ else
                         <div class="asset-person-head">
                             <span class="asset-swatch" style="background:@ColorFor(p.User.UserId)"></span>
                             <span class="asset-person-name">@p.User.FullName</span>
-                            <span class="asset-person-total">@p.Total.ToString("C2")</span>
+                            <span class="asset-person-total">@p.Total.ToString("C2") (@((grandTotal > 0m ? p.Total / grandTotal : 0m).ToString("P1")))</span>
                         </div>
                         @if (p.LiquidSlices.Count > 0)
                         {
@@ -398,7 +400,10 @@ else
                             <div class="asset-pie-block">
                                 <div class="asset-pie-heading">
                                     <span class="asset-pie-title">Liquid, semi-liquid &amp; stock</span>
-                                    <span class="asset-pie-total">@liquidTotal.ToString("C0")</span>
+                                    <span class="asset-pie-total-wrap">
+                                        <span class="asset-pie-total">@liquidTotal.ToString("C0")</span>
+                                        <span class="asset-pie-total-pct">(@((liquidGrandTotal > 0m ? liquidTotal / liquidGrandTotal : 0m).ToString("P1")))</span>
+                                    </span>
                                 </div>
                                 <div class="asset-pie-wrap">
                                     <svg class="asset-pie asset-pie-sm" viewBox="-1.05 -1.05 2.1 2.1" role="img"
@@ -428,7 +433,10 @@ else
                             <div class="asset-pie-block">
                                 <div class="asset-pie-heading">
                                     <span class="asset-pie-title">Physical assets</span>
-                                    <span class="asset-pie-total">@physicalTotal.ToString("C0")</span>
+                                    <span class="asset-pie-total-wrap">
+                                        <span class="asset-pie-total">@physicalTotal.ToString("C0")</span>
+                                        <span class="asset-pie-total-pct">(@((physicalGrandTotal > 0m ? physicalTotal / physicalGrandTotal : 0m).ToString("P1")))</span>
+                                    </span>
                                 </div>
                                 <div class="asset-pie-wrap">
                                     <svg class="asset-pie asset-pie-sm" viewBox="-1.05 -1.05 2.1 2.1" role="img"
@@ -478,13 +486,32 @@ else
                                             @foreach (var row in group.Rows)
                                             {
                                                 <tr>
-                                                    <td>@row.Name</td>
+                                                    <td>
+                                                        @row.Name
+                                                        @if (row.Asset.ExcludeFromDivision)
+                                                        {
+                                                            <span class="asset-flag-not-included"> †</span>
+                                                        }
+                                                        @if (row.Asset.ExcludeFromDivision && row.Amount > 0m)
+                                                        {
+                                                            <span class="asset-flag-assigned"> ‡</span>
+                                                        }
+                                                    </td>
                                                     <td class="adt-num">@row.MaritalShares.ToString("N2")</td>
                                                     <td class="adt-num">@row.Percent.ToString("0.0")%</td>
                                                     <td class="adt-num">@row.Shares.ToString("N2")</td>
                                                     <td class="adt-num">@row.Amount.ToString("C2")</td>
                                                 </tr>
                                             }
+                                            <tr class="asset-detail-total">
+                                                <td>Total</td>
+                                                <td class="adt-num">@group.Rows.Sum(r => r.MaritalShares).ToString("N2")</td>
+                                                <td class="adt-num">@((group.Rows.Sum(r => r.AssetValue) > 0m
+                                                    ? group.Rows.Sum(r => r.Amount) / group.Rows.Sum(r => r.AssetValue)
+                                                    : 0m).ToString("P1"))</td>
+                                                <td class="adt-num">@group.Rows.Sum(r => r.Shares).ToString("N2")</td>
+                                                <td class="adt-num">@group.Rows.Sum(r => r.Amount).ToString("C2")</td>
+                                            </tr>
                                         </tbody>
                                     </table>
                                 </div>
@@ -506,16 +533,46 @@ else
                                             @foreach (var row in group.Rows)
                                             {
                                                 <tr>
-                                                    <td>@row.Name</td>
+                                                    <td>
+                                                        @row.Name
+                                                        @if (row.Asset.ExcludeFromDivision)
+                                                        {
+                                                            <span class="asset-flag-not-included"> †</span>
+                                                        }
+                                                        @if (row.Asset.ExcludeFromDivision && row.Amount > 0m)
+                                                        {
+                                                            <span class="asset-flag-assigned"> ‡</span>
+                                                        }
+                                                    </td>
                                                     <td class="adt-num">@row.AssetValue.ToString("C2")</td>
                                                     <td class="adt-num">@row.Percent.ToString("0.0")%</td>
                                                     <td class="adt-num">@row.Amount.ToString("C2")</td>
                                                 </tr>
                                             }
+                                            <tr class="asset-detail-total">
+                                                <td>Total</td>
+                                                <td class="adt-num">@group.Rows.Sum(r => r.AssetValue).ToString("C2")</td>
+                                                <td class="adt-num">@((group.Rows.Sum(r => r.AssetValue) > 0m
+                                                    ? group.Rows.Sum(r => r.Amount) / group.Rows.Sum(r => r.AssetValue)
+                                                    : 0m).ToString("P1"))</td>
+                                                <td class="adt-num">@group.Rows.Sum(r => r.Amount).ToString("C2")</td>
+                                            </tr>
                                         </tbody>
                                     </table>
                                 </div>
                             }
+                        }
+                        @if (reportGroups.Any(g => g.Rows.Any(r => r.Asset.ExcludeFromDivision)))
+                        {
+                            <div class="asset-excluded-note">
+                                † Not included in the split calculation.
+                            </div>
+                        }
+                        @if (reportGroups.Any(g => g.Rows.Any(r => r.Asset.ExcludeFromDivision && r.Amount > 0m)))
+                        {
+                            <div class="asset-excluded-note">
+                                ‡ Assigned to this person.
+                            </div>
                         }
                     </div>
                 }
@@ -979,8 +1036,9 @@ else
                 PercentOf(a.AssetId, userId),
                 a.IsShareBased ? ShareQuantityOf(a, userId) : 0m,
                 UserAssetValue(a, userId)))
-            .Where(row => row.Amount > 0m)
             .OrderByDescending(row => row.Amount)
+            .ThenByDescending(row => row.Percent)
+            .ThenByDescending(row => row.AssetValue)
             .ToList();
 
         return kind == AssetDivisionGroupKind.Stock ? GroupUnvestedStockRows(rows) : rows;
@@ -1006,6 +1064,8 @@ else
             .Where(row => !row.Asset.IsUnvestedStock)
             .Append(grouped)
             .OrderByDescending(row => row.Amount)
+            .ThenByDescending(row => row.Percent)
+            .ThenByDescending(row => row.AssetValue)
             .ToList();
     }
 
@@ -1037,6 +1097,8 @@ else
             .Where(row => !row.IsUnvestedStock)
             .Append(grouped)
             .OrderByDescending(row => row.Amount)
+            .ThenByDescending(row => row.Percent)
+            .ThenByDescending(row => row.MaritalShares * row.SharePrice)
             .ToList();
     }
 
@@ -1156,18 +1218,23 @@ else
         var estimatedDivorceDate = BuildEstimatedDivorceDateText();
         var stockValuation = BuildStockValuationText();
 
-        var breakdowns = _users
+        var breakdownSource = _users
             .Select(u => (
                 u,
                 LiquidSlices: BuildCategorySlices(u.UserId, LiquidCategoryKinds),
                 PhysicalSlices: BuildCategorySlices(u.UserId, PhysicalCategoryKinds),
                 Total: UserTotalValue(u.UserId)))
-            .Where(x => x.LiquidSlices.Count > 0 || x.PhysicalSlices.Count > 0)
+            .ToList();
+
+        var personGrandTotal = breakdownSource.Sum(x => x.Total);
+        var liquidGrandTotal = breakdownSource.Sum(x => x.LiquidSlices.Sum(s => s.Value));
+        var physicalGrandTotal = breakdownSource.Sum(x => x.PhysicalSlices.Sum(s => s.Value));
+
+        var breakdowns = breakdownSource
             .Select(x =>
             {
                 var assignedAssets = _assets
                     .Select(a => (a, Kind: GroupKindFor(a), Pct: PercentOf(a.AssetId, x.u.UserId), Shares: ShareQuantityOf(a, x.u.UserId), Amount: UserAssetValue(a, x.u.UserId)))
-                    .Where(y => y.Amount > 0m)
                     .ToList();
                 var assetGroups = DivisionGroups()
                     .Select(g => new AssetDivisionPdfAssetGroup(
@@ -1195,10 +1262,13 @@ else
 
                 return new AssetDivisionPdfPersonBreakdown(
                     x.u.FullName, ColorFor(x.u.UserId), x.Total,
+                    personGrandTotal > 0m ? x.Total / personGrandTotal : 0m,
                     x.LiquidSlices.Select(s => new AssetDivisionPdfSlice(s.Label, s.Color, s.Percent, s.Value, s.Path)).ToList(),
                     x.PhysicalSlices.Select(s => new AssetDivisionPdfSlice(s.Label, s.Color, s.Percent, s.Value, s.Path)).ToList(),
                     x.LiquidSlices.Sum(s => s.Value),
+                    liquidGrandTotal > 0m ? x.LiquidSlices.Sum(s => s.Value) / liquidGrandTotal : 0m,
                     x.PhysicalSlices.Sum(s => s.Value),
+                    physicalGrandTotal > 0m ? x.PhysicalSlices.Sum(s => s.Value) / physicalGrandTotal : 0m,
                     assignedAssets
                         .Select(y => new AssetDivisionPdfPersonAssetRow(
                             y.a.Name,

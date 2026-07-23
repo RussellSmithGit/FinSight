@@ -220,4 +220,100 @@ public sealed class AssetRepository : IAssetRepository
 
         await cmd.ExecuteNonQueryAsync(ct);
     }
+
+    public async Task<IReadOnlyList<AssetGrowthEntry>> GetGrowthByAssetAsync(int ownerUserId, int assetId, CancellationToken ct = default)
+    {
+        var result = new List<AssetGrowthEntry>();
+
+        await using var conn = await _factory.OpenConnectionAsync(ct);
+        await using var cmd = conn.StoredProc("dbo.usp_AssetGrowth_GetByAsset")
+            .AddParam("@OwnerUserId", ownerUserId)
+            .AddParam("@AssetId", assetId);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(new AssetGrowthEntry
+            {
+                AssetGrowthEntryId = reader.GetInt("AssetGrowthEntryId"),
+                AssetId = reader.GetInt("AssetId"),
+                OwnerUserId = reader.GetInt("OwnerUserId"),
+                Year = reader.GetInt("Year"),
+                StartingBalance = reader.GetDecimal("StartingBalance"),
+                MyContribution = reader.GetDecimal("MyContribution"),
+                EmployerContribution = reader.GetDecimal("EmployerContribution"),
+                ChangeInValue = reader.GetDecimal("ChangeInValue"),
+                Dividends = reader.GetDecimal("Dividends")
+            });
+        }
+
+        return result;
+    }
+
+    public async Task<int> UpsertGrowthEntryAsync(AssetGrowthEntry entry, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenConnectionAsync(ct);
+        await using var cmd = conn.StoredProc("dbo.usp_AssetGrowth_Upsert")
+            .AddParam("@AssetGrowthEntryId", entry.AssetGrowthEntryId == 0 ? null : entry.AssetGrowthEntryId)
+            .AddParam("@OwnerUserId", entry.OwnerUserId)
+            .AddParam("@AssetId", entry.AssetId)
+            .AddParam("@Year", entry.Year)
+            .AddParam("@StartingBalance", entry.StartingBalance)
+            .AddParam("@MyContribution", entry.MyContribution)
+            .AddParam("@EmployerContribution", entry.EmployerContribution)
+            .AddParam("@ChangeInValue", entry.ChangeInValue)
+            .AddParam("@Dividends", entry.Dividends);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? reader.GetInt("AssetGrowthEntryId") : entry.AssetGrowthEntryId;
+    }
+
+    public async Task<bool> DeleteGrowthEntryAsync(int assetGrowthEntryId, int ownerUserId, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenConnectionAsync(ct);
+        await using var cmd = conn.StoredProc("dbo.usp_AssetGrowth_Delete")
+            .AddParam("@AssetGrowthEntryId", assetGrowthEntryId)
+            .AddParam("@OwnerUserId", ownerUserId);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) && reader.GetBool("Deleted");
+    }
+
+    public async Task<IReadOnlyList<MicrosoftStockPrice>> GetMicrosoftStockPricesByOwnerAsync(int ownerUserId, CancellationToken ct = default)
+    {
+        var result = new List<MicrosoftStockPrice>();
+
+        await using var conn = await _factory.OpenConnectionAsync(ct);
+        await using var cmd = conn.StoredProc("dbo.usp_MicrosoftStockPrice_GetByOwner")
+            .AddParam("@OwnerUserId", ownerUserId);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(new MicrosoftStockPrice
+            {
+                MicrosoftStockPriceId = reader.GetInt("MicrosoftStockPriceId"),
+                OwnerUserId = reader.GetInt("OwnerUserId"),
+                Year = reader.GetInt("Year"),
+                AsOfDate = reader.GetDateTime("AsOfDate"),
+                Price = reader.GetDecimal("Price")
+            });
+        }
+
+        return result;
+    }
+
+    public async Task<int> UpsertMicrosoftStockPriceAsync(MicrosoftStockPrice entry, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenConnectionAsync(ct);
+        await using var cmd = conn.StoredProc("dbo.usp_MicrosoftStockPrice_Upsert")
+            .AddParam("@MicrosoftStockPriceId", entry.MicrosoftStockPriceId == 0 ? null : entry.MicrosoftStockPriceId)
+            .AddParam("@OwnerUserId", entry.OwnerUserId)
+            .AddParam("@Year", entry.Year)
+            .AddParam("@AsOfDate", entry.AsOfDate)
+            .AddParam("@Price", entry.Price);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? reader.GetInt("MicrosoftStockPriceId") : entry.MicrosoftStockPriceId;
+    }
 }

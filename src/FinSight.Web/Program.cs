@@ -76,6 +76,9 @@ builder.Services.AddScoped<PageAccessService>();
 builder.Services.AddScoped<AnnualEstimatePdfService>();
 builder.Services.AddScoped<CategorySummaryPdfService>();
 builder.Services.AddScoped<AssetDivisionPdfService>();
+builder.Services.AddScoped<AssetDivisionWhatIfPdfService>();
+builder.Services.AddScoped<AssetGrowthPdfService>();
+builder.Services.AddScoped<MicrosoftStockPricesPdfService>();
 builder.Services.AddScoped<SpousalSupportPdfService>();
 builder.Services.AddScoped<WhatIf401kPdfService>();
 builder.Services.AddSingleton(new IdleTimeoutOptions(

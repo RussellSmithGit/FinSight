@@ -32,7 +32,7 @@
         </FluentNavGroup>
     }
 
-    @if (_showAny(PageKeys.Assets, PageKeys.AssetsDivision))
+    @if (_showAny(PageKeys.Assets, PageKeys.AssetsDivision, PageKeys.AssetsDivisionWhatIf, PageKeys.AssetsGrowth, PageKeys.AssetsMsftPrices))
     {
         <FluentNavGroup Title="Assets" Expanded="true"
                         Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.BuildingBank())">
@@ -43,6 +43,18 @@
             @if (_show(PageKeys.AssetsDivision))
             {
                 <FluentNavLink Href="/assets/division" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.PeopleMoney())">Asset Division</FluentNavLink>
+            }
+            @if (_show(PageKeys.AssetsDivisionWhatIf))
+            {
+                <FluentNavLink Href="/assets/division-whatif" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.DataHistogram())">Asset Division What-If</FluentNavLink>
+            }
+            @if (_show(PageKeys.AssetsGrowth))
+            {
+                <FluentNavLink Href="/assets/growth" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.BuildingBank())">Asset Growth</FluentNavLink>
+            }
+            @if (_show(PageKeys.AssetsMsftPrices))
+            {
+                <FluentNavLink Href="/assets/msft-prices" Icon="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.BuildingBank())">Microsoft Stock Prices</FluentNavLink>
             }
         </FluentNavGroup>
     }

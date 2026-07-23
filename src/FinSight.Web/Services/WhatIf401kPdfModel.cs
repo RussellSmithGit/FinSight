@@ -5,6 +5,8 @@ public sealed record WhatIf401kPdfModel(
     string PersonName,
     int Years,
     decimal ColaPct,
+    decimal SavingsApyPct,
+    decimal StartingSavingsBalance,
     decimal MsftAveragePct,
     int MsftFirstYear,
     int MsftLastYear,
@@ -30,10 +32,13 @@ public sealed record WhatIf401kCoverageRow(
     decimal Start401k, decimal StartStock,
     decimal Withdraw401k, decimal WithdrawStock,
     decimal End401k, decimal EndStock,
-    decimal Income, decimal Expense)
+    decimal Income, decimal Expense,
+    decimal SavingsWithdrawal,
+    decimal SavingsBalance)
 {
     public decimal StartTotal => Start401k + StartStock;
-    public decimal WithdrawTotal => Withdraw401k + WithdrawStock;
+    public decimal WithdrawTotal => Withdraw401k + WithdrawStock + SavingsWithdrawal;
+    public decimal AccountWithdrawTotal => Withdraw401k + WithdrawStock;
     public decimal EndTotal => End401k + EndStock;
 
     /// <summary>Total spendable this year: account withdrawal plus custom income.</summary>
@@ -55,6 +60,7 @@ public sealed record WhatIf401kProjection(
     decimal Balance,
     decimal LowRatePct,
     decimal HighRatePct,
+    int SelectedIndex,
     IReadOnlyList<WhatIf401kPdfRow> Rows);
 
 /// <summary>One rate-of-return row of the withdrawal projection.</summary>

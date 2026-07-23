@@ -960,10 +960,10 @@ else
             bucketRows.Add(new AnnualPdfBucketRow(BucketLabel(b.Bucket), BucketColor(b.Bucket), b.Monthly, b.Annual, running));
         }
 
-        var catRows = ApplyCategorySort(cats)
+        var catRows = ApplyCategorySort(BuildPdfCategoryRows())
             .Select(r => new AnnualPdfCategoryRow(
-                r.CategoryName, BucketLabel(r.Bucket), BucketColor(r.Bucket),
-                r.TxnCount, r.TotalAmount, r.Monthly, r.Annual))
+                r.CategoryName, BucketColor(r.Bucket),
+                r.TxnCount, r.TotalAmount, r.Annual, r.Monthly))
             .ToList();
 
         var pieRows = slices
@@ -1192,11 +1192,13 @@ else
             }
 
             var cells = group.ToList();
-            var amount = cells.Sum(c => CellWeight(c) * c.Amount);
-            var txns = cells.Where(c => CellWeight(c) > 0m).Sum(c => c.TxnCount);
+            var totalAmount = cells.Sum(c => c.Amount);
+            var txns = cells.Sum(c => c.TxnCount);
+            var myAmount = cells.Sum(c => CellWeight(c) * c.Amount);
+            var myTxns = cells.Where(c => CellWeight(c) > 0m).Sum(c => c.TxnCount);
 
             // Skip categories the current "For" selection has no share in.
-            if (!string.IsNullOrEmpty(_forKey) && amount == 0m && txns == 0)
+            if (!string.IsNullOrEmpty(_forKey) && myAmount == 0m && myTxns == 0)
             {
                 continue;
             }
@@ -1208,13 +1210,13 @@ else
             decimal monthly, annual;
             if (_isYtd)
             {
-                monthly = _monthsElapsed > 0 ? amount / _monthsElapsed : 0m;
+                monthly = _monthsElapsed > 0 ? myAmount / _monthsElapsed : 0m;
                 annual = monthly * 12m;
             }
             else
             {
-                annual = amount;
-                monthly = amount / 12m;
+                annual = myAmount;
+                monthly = myAmount / 12m;
             }
 
             rows.Add(new CategoryRow
@@ -1223,11 +1225,78 @@ else
                 CategoryName = cells[0].CategoryName ?? "Uncategorized",
                 Bucket = bucket,
                 TxnCount = txns,
-                TotalAmount = amount,
+                TotalAmount = totalAmount,
                 Monthly = monthly,
                 Annual = annual
             });
         }
+        return rows;
+    }
+
+    // Category rows for PDF "Categories" table:
+    // - includes every expense category (even when current "For" filter gives zero share),
+    // - keeps full category totals/txn counts,
+    // - and computes "My Amount" (stored in Annual) + monthly average from weighted share.
+    private List<CategoryRow> BuildPdfCategoryRows()
+    {
+        var rows = new List<CategoryRow>();
+
+        var expenseCategoryIds = _categories
+            .Where(c => string.Equals(c.CategoryTypeName, "Expense", StringComparison.OrdinalIgnoreCase))
+            .Select(c => c.CategoryId)
+            .ToHashSet();
+
+        foreach (var id in _cells.Where(c => IsExpenseCategory(c.CategoryId))
+                     .Select(c => c.CategoryId)
+                     .Where(id => id is not null)
+                     .Select(id => id!.Value))
+        {
+            expenseCategoryIds.Add(id);
+        }
+
+        foreach (var categoryId in expenseCategoryIds)
+        {
+            var bucket = BucketFor(categoryId);
+            if (!_bucketIncluded[bucket])
+            {
+                continue;
+            }
+
+            var cells = _cells.Where(c => c.CategoryId == categoryId).ToList();
+            var categoryName = _categories.FirstOrDefault(c => c.CategoryId == categoryId)?.Name
+                ?? cells.FirstOrDefault()?.CategoryName
+                ?? "Uncategorized";
+
+            var totalAmount = cells.Sum(c => c.Amount);
+            var txnCount = cells.Sum(c => c.TxnCount);
+            if (txnCount == 0)
+            {
+                continue;
+            }
+            var myAmount = cells.Sum(c => CellWeight(c) * c.Amount);
+
+            decimal monthly;
+            if (_isYtd)
+            {
+                monthly = _monthsElapsed > 0 ? myAmount / _monthsElapsed : 0m;
+            }
+            else
+            {
+                monthly = myAmount / 12m;
+            }
+
+            rows.Add(new CategoryRow
+            {
+                CategoryId = categoryId,
+                CategoryName = categoryName,
+                Bucket = bucket,
+                TxnCount = txnCount,
+                TotalAmount = totalAmount,
+                Monthly = monthly,
+                Annual = myAmount
+            });
+        }
+
         return rows;
     }
     private List<BucketRow> BuildBucketRows(List<CategoryRow> cats)

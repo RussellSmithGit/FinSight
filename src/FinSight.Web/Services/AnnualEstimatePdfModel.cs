@@ -16,7 +16,7 @@ public sealed record AnnualPdfBucketRow(
     string Label, string Color, decimal Monthly, decimal Annual, decimal RunningTotal);
 
 public sealed record AnnualPdfCategoryRow(
-    string Category, string Priority, string Color, int TxnCount, decimal Total, decimal Monthly, decimal Annual);
+    string Category, string Color, int TxnCount, decimal Total, decimal MyAmount, decimal Monthly);
 
 public sealed record AnnualPdfPieSlice(string Label, string Color, decimal Percent, string SvgPath);
 

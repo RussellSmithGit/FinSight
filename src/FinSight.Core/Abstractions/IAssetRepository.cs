@@ -31,4 +31,13 @@ public interface IAssetRepository
 
     /// <summary>Sets a user's share count for a share-based asset; zero removes the share assignment.</summary>
     Task SetAssignmentSharesAsync(int ownerUserId, int assetId, int userId, decimal shares, decimal percent, CancellationToken ct = default);
+
+    // --- Asset growth tracking ---
+    Task<IReadOnlyList<AssetGrowthEntry>> GetGrowthByAssetAsync(int ownerUserId, int assetId, CancellationToken ct = default);
+    Task<int> UpsertGrowthEntryAsync(AssetGrowthEntry entry, CancellationToken ct = default);
+    Task<bool> DeleteGrowthEntryAsync(int assetGrowthEntryId, int ownerUserId, CancellationToken ct = default);
+
+    // --- Microsoft stock price tracking ---
+    Task<IReadOnlyList<MicrosoftStockPrice>> GetMicrosoftStockPricesByOwnerAsync(int ownerUserId, CancellationToken ct = default);
+    Task<int> UpsertMicrosoftStockPriceAsync(MicrosoftStockPrice entry, CancellationToken ct = default);
 }

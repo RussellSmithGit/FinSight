@@ -3,5 +3,6 @@
     <Project Path="src/FinSight.Core/FinSight.Core.csproj" />
     <Project Path="src/FinSight.Data/FinSight.Data.csproj" />
     <Project Path="src/FinSight.Web/FinSight.Web.csproj" />
+    <Project Path="src/FinSight.Web.Angular/FinSight.Web.Angular.csproj" />
   </Folder>
 </Solution>

@@ -21,7 +21,7 @@ public sealed class SpousalSupportPdfService
         {
             container.Page(page =>
             {
-                page.Size(PageSizes.A4);
+                page.Size(PageSizes.Letter);
                 page.Margin(36);
                 page.DefaultTextStyle(t => t.FontSize(10).FontColor("#222222"));
 

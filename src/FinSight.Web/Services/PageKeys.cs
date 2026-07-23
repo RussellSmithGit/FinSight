@@ -12,6 +12,9 @@ public static class PageKeys
     public const string Links = "links";
     public const string Assets = "assets";
     public const string AssetsDivision = "assets.division";
+    public const string AssetsDivisionWhatIf = "assets.division-whatif";
+    public const string AssetsGrowth = "assets.growth";
+    public const string AssetsMsftPrices = "assets.msft-prices";
     public const string Reports = "reports";
     public const string ReportsAnnual = "reports.annual";
     public const string ReportsSpousalSupport = "reports.spousal";
@@ -29,6 +32,9 @@ public static class PageKeys
         [Links] = "Payment Links",
         [Assets] = "Assets",
         [AssetsDivision] = "Asset Division",
+        [AssetsDivisionWhatIf] = "Asset Division What-If",
+        [AssetsGrowth] = "Asset Growth",
+        [AssetsMsftPrices] = "Microsoft Stock Prices",
         [Reports] = "Reports",
         [ReportsAnnual] = "Annual Estimate",
         [ReportsSpousalSupport] = "Spousal Support",

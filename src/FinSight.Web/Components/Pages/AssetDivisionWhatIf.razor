@@ -1,0 +1,508 @@
+@page "/assets/division-whatif"
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject IAssetRepository AssetRepo
+@inject IUserRepository UserRepo
+@inject AuthenticationStateProvider AuthState
+@inject AssetDivisionWhatIfPdfService Pdf
+@inject IJSRuntime JS
+@using System.Globalization
+@using FinSight.Core.Models
+@using FinSight.Web.Services
+
+<PageTitle>Asset Division What-If · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.AssetsDivisionWhatIf">
+<div class="adw-page-head">
+    <h1>Asset Division What-If</h1>
+    @if (_ownerUserId != 0 && _assets.Count > 0 && _selectedUserId != 0)
+    {
+        <div class="adw-toolbar">
+            <FluentButton Appearance="Appearance.Neutral" OnClick="OpenPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open PDF</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" OnClick="DownloadPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ArrowDownload())">Download PDF</FluentButton>
+        </div>
+    }
+</div>
+
+@if (_ownerUserId == 0)
+{
+    <Splash Message="Loading..." />
+}
+else if (_assets.Count == 0)
+{
+    <FluentCard>
+        <FluentLabel Typo="Typography.Body">No assets yet. Add some on the <FluentAnchor Href="/assets" Appearance="Appearance.Hypertext">Assets</FluentAnchor> page first.</FluentLabel>
+    </FluentCard>
+}
+else if (_users.Count == 0)
+{
+    <FluentCard>
+        <FluentLabel Typo="Typography.Body">No users to compare divisions for.</FluentLabel>
+    </FluentCard>
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="16">
+        <FluentCard>
+            <div class="adw-controls">
+                <FluentSelect TOption="string" Label="Person" Value="@_selectedUserIdText"
+                              ValueChanged="OnSelectedUserChangedAsync" Width="320px" Height="260px">
+                    @foreach (var user in _users)
+                    {
+                        <FluentOption Value="@user.UserId.ToString(CultureInfo.InvariantCulture)">@user.FullName</FluentOption>
+                    }
+                </FluentSelect>
+                <FluentButton Appearance="Appearance.Neutral" OnClick="ResetScenariosToCurrent">Reset scenarios to current division</FluentButton>
+            </div>
+            <FluentLabel Typo="Typography.Body" Class="adw-hint">
+                Current division is fixed from Asset Division assignments. Scenario columns let you compare alternatives for @SelectedUserName().
+            </FluentLabel>
+        </FluentCard>
+
+        <FluentCard Class="adw-summary-card">
+            <FluentLabel Typo="Typography.H5">Summary</FluentLabel>
+            <div class="adw-summary-key-metrics">
+                <div class="adw-summary-metric">
+                    <span class="adw-summary-metric-label">Included assets total</span>
+                    <span class="adw-summary-metric-value">@IncludedTotalAssetValue().ToString("C2")</span>
+                </div>
+                <div class="adw-summary-metric">
+                    <span class="adw-summary-metric-label">50/50 target (each)</span>
+                    <span class="adw-summary-metric-value">@HalfOfIncludedAssetValue().ToString("C2")</span>
+                </div>
+            </div>
+            @{
+                var currentSelected = CurrentTotalAmount();
+                var scenario1Selected = ScenarioTotalAmount(_scenario1);
+                var scenario2Selected = ScenarioTotalAmount(_scenario2);
+                var scenario3Selected = ScenarioTotalAmount(_scenario3);
+            }
+            <table class="adw-summary-table">
+                <thead>
+                    <tr>
+                        <th>Division</th>
+                        <th class="adw-num">@SelectedUserName() amount</th>
+                        <th class="adw-num">@SelectedUserName() %</th>
+                        <th class="adw-num">@OtherSideName() amount</th>
+                        <th class="adw-num">@OtherSideName() %</th>
+                        <th class="adw-num">$ delta</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Current division</td>
+                        <td class="adw-num">@currentSelected.ToString("C2")</td>
+                        <td class="adw-num">@PortfolioPct(currentSelected).ToString("P1")</td>
+                        <td class="adw-num">@OtherSideAmount(currentSelected).ToString("C2")</td>
+                        <td class="adw-num">@PortfolioPct(OtherSideAmount(currentSelected)).ToString("P1")</td>
+                        <td class="adw-num"><span class="@SummaryDeltaClass(currentSelected)">@SummaryDeltaText(currentSelected)</span></td>
+                    </tr>
+                    <tr>
+                        <td>Scenario A</td>
+                        <td class="adw-num">@scenario1Selected.ToString("C2")</td>
+                        <td class="adw-num">@PortfolioPct(scenario1Selected).ToString("P1")</td>
+                        <td class="adw-num">@OtherSideAmount(scenario1Selected).ToString("C2")</td>
+                        <td class="adw-num">@PortfolioPct(OtherSideAmount(scenario1Selected)).ToString("P1")</td>
+                        <td class="adw-num"><span class="@SummaryDeltaClass(scenario1Selected)">@SummaryDeltaText(scenario1Selected)</span></td>
+                    </tr>
+                    <tr>
+                        <td>Scenario B</td>
+                        <td class="adw-num">@scenario2Selected.ToString("C2")</td>
+                        <td class="adw-num">@PortfolioPct(scenario2Selected).ToString("P1")</td>
+                        <td class="adw-num">@OtherSideAmount(scenario2Selected).ToString("C2")</td>
+                        <td class="adw-num">@PortfolioPct(OtherSideAmount(scenario2Selected)).ToString("P1")</td>
+                        <td class="adw-num"><span class="@SummaryDeltaClass(scenario2Selected)">@SummaryDeltaText(scenario2Selected)</span></td>
+                    </tr>
+                    <tr>
+                        <td>Scenario C</td>
+                        <td class="adw-num">@scenario3Selected.ToString("C2")</td>
+                        <td class="adw-num">@PortfolioPct(scenario3Selected).ToString("P1")</td>
+                        <td class="adw-num">@OtherSideAmount(scenario3Selected).ToString("C2")</td>
+                        <td class="adw-num">@PortfolioPct(OtherSideAmount(scenario3Selected)).ToString("P1")</td>
+                        <td class="adw-num"><span class="@SummaryDeltaClass(scenario3Selected)">@SummaryDeltaText(scenario3Selected)</span></td>
+                    </tr>
+                </tbody>
+            </table>
+        </FluentCard>
+
+        @foreach (var group in DivisionGroups().Where(g => g.Assets.Count > 0))
+        {
+            var groupTotalValue = group.Assets.Sum(a => a.CurrentValue);
+            var currentGroupAmount = ScenarioGroupAmount(group.Assets, CurrentPercent);
+            var scenario1GroupAmount = ScenarioGroupAmount(group.Assets, id => ScenarioPercent(_scenario1, id));
+            var scenario2GroupAmount = ScenarioGroupAmount(group.Assets, id => ScenarioPercent(_scenario2, id));
+            var scenario3GroupAmount = ScenarioGroupAmount(group.Assets, id => ScenarioPercent(_scenario3, id));
+            <FluentCard Class="adw-group-card">
+                <FluentLabel Typo="Typography.H5">@group.Label</FluentLabel>
+                <div class="adw-grid-wrap">
+                    <table class="adw-grid">
+                        <thead>
+                            <tr>
+                                <th class="adw-left">Asset</th>
+                                <th class="adw-num">Value</th>
+                                <th class="adw-num">Current %</th>
+                                <th class="adw-num">Scenario A %</th>
+                                <th class="adw-num">Scenario B %</th>
+                                <th class="adw-num">Scenario C %</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var asset in group.Assets)
+                            {
+                                <tr>
+                                    <td class="adw-left">
+                                        <span class="adw-asset-name">@asset.Name</span>
+                                        <span class="adw-asset-type">@asset.AssetTypeName</span>
+                                    </td>
+                                    <td class="adw-num">@asset.CurrentValue.ToString("C2")</td>
+                                    <td class="adw-num">
+                                        @CurrentPercent(asset.AssetId).ToString("0.0")%
+                                        <span class="adw-note">@AssignedAmount(asset, CurrentPercent(asset.AssetId)).ToString("C2")</span>
+                                    </td>
+                                    <td class="adw-num">
+                                        <input type="number" min="0" max="100" step="0.1"
+                                               value="@ScenarioPercent(_scenario1, asset.AssetId).ToString("0.0", CultureInfo.InvariantCulture)"
+                                               @onchange="@(e => SetScenarioPercent(_scenario1, asset.AssetId, e))" />
+                                        <span class="adw-note">@AssignedAmount(asset, ScenarioPercent(_scenario1, asset.AssetId)).ToString("C2")</span>
+                                    </td>
+                                    <td class="adw-num">
+                                        <input type="number" min="0" max="100" step="0.1"
+                                               value="@ScenarioPercent(_scenario2, asset.AssetId).ToString("0.0", CultureInfo.InvariantCulture)"
+                                               @onchange="@(e => SetScenarioPercent(_scenario2, asset.AssetId, e))" />
+                                        <span class="adw-note">@AssignedAmount(asset, ScenarioPercent(_scenario2, asset.AssetId)).ToString("C2")</span>
+                                    </td>
+                                    <td class="adw-num">
+                                        <input type="number" min="0" max="100" step="0.1"
+                                               value="@ScenarioPercent(_scenario3, asset.AssetId).ToString("0.0", CultureInfo.InvariantCulture)"
+                                               @onchange="@(e => SetScenarioPercent(_scenario3, asset.AssetId, e))" />
+                                        <span class="adw-note">@AssignedAmount(asset, ScenarioPercent(_scenario3, asset.AssetId)).ToString("C2")</span>
+                                    </td>
+                                </tr>
+                            }
+                            <tr class="adw-total">
+                                <td class="adw-left">Group total</td>
+                                <td class="adw-num">@groupTotalValue.ToString("C2")</td>
+                                <td class="adw-num">@currentGroupAmount.ToString("C2")</td>
+                                <td class="adw-num">@scenario1GroupAmount.ToString("C2")</td>
+                                <td class="adw-num">@scenario2GroupAmount.ToString("C2")</td>
+                                <td class="adw-num">@scenario3GroupAmount.ToString("C2")</td>
+                            </tr>
+                            <tr class="adw-allocation">
+                                <td class="adw-left">Allocation / Δ vs other side</td>
+                                <td class="adw-num">50% = @((groupTotalValue / 2m).ToString("C2", CultureInfo.CurrentCulture))</td>
+                                <td class="adw-num">@AllocationPctText(currentGroupAmount, groupTotalValue) <span class="@DeltaClass(currentGroupAmount, groupTotalValue)">(@DeltaMoneyText(currentGroupAmount, groupTotalValue))</span></td>
+                                <td class="adw-num">@AllocationPctText(scenario1GroupAmount, groupTotalValue) <span class="@DeltaClass(scenario1GroupAmount, groupTotalValue)">(@DeltaMoneyText(scenario1GroupAmount, groupTotalValue))</span></td>
+                                <td class="adw-num">@AllocationPctText(scenario2GroupAmount, groupTotalValue) <span class="@DeltaClass(scenario2GroupAmount, groupTotalValue)">(@DeltaMoneyText(scenario2GroupAmount, groupTotalValue))</span></td>
+                                <td class="adw-num">@AllocationPctText(scenario3GroupAmount, groupTotalValue) <span class="@DeltaClass(scenario3GroupAmount, groupTotalValue)">(@DeltaMoneyText(scenario3GroupAmount, groupTotalValue))</span></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </FluentCard>
+        }
+    </FluentStack>
+}
+</RequirePage>
+
+@code {
+    private int _ownerUserId;
+    private List<Asset> _assets = new();
+    private List<AppUser> _users = new();
+    private readonly Dictionary<(int AssetId, int UserId), decimal> _currentPct = new();
+
+    private readonly Dictionary<int, decimal> _scenario1 = new();
+    private readonly Dictionary<int, decimal> _scenario2 = new();
+    private readonly Dictionary<int, decimal> _scenario3 = new();
+
+    private int _selectedUserId;
+    private IJSObjectReference? _pdfModule;
+
+    private enum AssetDivisionGroupKind { Liquid, SemiLiquid, Stock, RealProperty, HouseholdGoods }
+    private sealed record AssetDivisionGroup(AssetDivisionGroupKind Kind, string Label, List<Asset> Assets);
+
+    private string _selectedUserIdText => _selectedUserId.ToString(CultureInfo.InvariantCulture);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (!int.TryParse(idClaim, out var ownerUserId))
+        {
+            return;
+        }
+
+        _ownerUserId = ownerUserId;
+        _users = (await UserRepo.GetAllAsync()).ToList();
+        _assets = (await AssetRepo.GetByOwnerAsync(_ownerUserId)).ToList();
+
+        _currentPct.Clear();
+        foreach (var assignment in await AssetRepo.GetAssignmentsByOwnerAsync(_ownerUserId))
+        {
+            _currentPct[(assignment.AssetId, assignment.UserId)] = assignment.Percent;
+        }
+
+        _selectedUserId = _users.FirstOrDefault()?.UserId ?? 0;
+        ResetScenariosToCurrent();
+    }
+
+    private async Task OnSelectedUserChangedAsync(string userIdText)
+    {
+        if (int.TryParse(userIdText, out var userId) && _users.Any(u => u.UserId == userId))
+        {
+            _selectedUserId = userId;
+            ResetScenariosToCurrent();
+        }
+
+        await Task.CompletedTask;
+    }
+
+    private void ResetScenariosToCurrent()
+    {
+        _scenario1.Clear();
+        _scenario2.Clear();
+        _scenario3.Clear();
+        foreach (var asset in _assets)
+        {
+            var pct = CurrentPercent(asset.AssetId);
+            _scenario1[asset.AssetId] = pct;
+            _scenario2[asset.AssetId] = pct;
+            _scenario3[asset.AssetId] = pct;
+        }
+    }
+
+    private decimal CurrentPercent(int assetId) =>
+        _selectedUserId == 0 ? 0m :
+        _currentPct.TryGetValue((assetId, _selectedUserId), out var pct) ? pct : 0m;
+
+    private static decimal ScenarioPercent(Dictionary<int, decimal> map, int assetId) =>
+        map.TryGetValue(assetId, out var pct) ? pct : 0m;
+
+    private static void SetScenarioPercent(Dictionary<int, decimal> map, int assetId, ChangeEventArgs e)
+    {
+        var text = e.Value?.ToString();
+        if (!decimal.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var pct))
+        {
+            pct = 0m;
+        }
+
+        map[assetId] = Math.Clamp(pct, 0m, 100m);
+    }
+
+    private static AssetDivisionGroupKind GroupKindFor(Asset asset) =>
+        asset.IsShareBased ? AssetDivisionGroupKind.Stock :
+        asset.LiquidityKind == AssetLiquidityKind.SemiLiquid ? AssetDivisionGroupKind.SemiLiquid :
+        asset.LiquidityKind == AssetLiquidityKind.RealProperty ? AssetDivisionGroupKind.RealProperty :
+        asset.LiquidityKind == AssetLiquidityKind.HouseholdGoods ? AssetDivisionGroupKind.HouseholdGoods :
+        AssetDivisionGroupKind.Liquid;
+
+    private static string GroupLabelFor(AssetDivisionGroupKind kind) => kind switch
+    {
+        AssetDivisionGroupKind.SemiLiquid => "Semi-liquid",
+        AssetDivisionGroupKind.Stock => "Stock",
+        AssetDivisionGroupKind.RealProperty => "Real Property",
+        AssetDivisionGroupKind.HouseholdGoods => "Household Goods",
+        _ => "Liquid"
+    };
+
+    private List<AssetDivisionGroup> DivisionGroups() =>
+    [
+        new(AssetDivisionGroupKind.Liquid, GroupLabelFor(AssetDivisionGroupKind.Liquid), AssetsForGroup(AssetDivisionGroupKind.Liquid)),
+        new(AssetDivisionGroupKind.SemiLiquid, GroupLabelFor(AssetDivisionGroupKind.SemiLiquid), AssetsForGroup(AssetDivisionGroupKind.SemiLiquid)),
+        new(AssetDivisionGroupKind.Stock, GroupLabelFor(AssetDivisionGroupKind.Stock), AssetsForGroup(AssetDivisionGroupKind.Stock)),
+        new(AssetDivisionGroupKind.RealProperty, GroupLabelFor(AssetDivisionGroupKind.RealProperty), AssetsForGroup(AssetDivisionGroupKind.RealProperty)),
+        new(AssetDivisionGroupKind.HouseholdGoods, GroupLabelFor(AssetDivisionGroupKind.HouseholdGoods), AssetsForGroup(AssetDivisionGroupKind.HouseholdGoods))
+    ];
+
+    private List<Asset> AssetsForGroup(AssetDivisionGroupKind kind) =>
+        _assets
+            .Where(a => GroupKindFor(a) == kind)
+            .OrderBy(a => a.AssetTypeName)
+            .ThenBy(a => a.Name)
+            .ToList();
+
+    private static decimal AssignedAmount(Asset asset, decimal pct) =>
+        asset.CurrentValue * pct / 100m;
+
+    private static decimal ScenarioGroupAmount(IReadOnlyList<Asset> assets, Func<int, decimal> pctSelector) =>
+        assets.Sum(asset => AssignedAmount(asset, pctSelector(asset.AssetId)));
+
+    private IEnumerable<Asset> DivisionAssets() =>
+        _assets.Where(asset => !asset.ExcludeFromDivision);
+
+    private decimal CurrentTotalAmount() =>
+        DivisionAssets().Sum(asset => AssignedAmount(asset, CurrentPercent(asset.AssetId)));
+
+    private decimal ScenarioTotalAmount(Dictionary<int, decimal> scenario) =>
+        DivisionAssets().Sum(asset => AssignedAmount(asset, ScenarioPercent(scenario, asset.AssetId)));
+
+    private decimal PortfolioPct(decimal amount)
+    {
+        var total = DivisionAssets().Sum(asset => asset.CurrentValue);
+        return total > 0m ? amount / total : 0m;
+    }
+
+    private decimal IncludedTotalAssetValue() =>
+        DivisionAssets().Sum(asset => asset.CurrentValue);
+
+    private decimal HalfOfIncludedAssetValue() =>
+        IncludedTotalAssetValue() / 2m;
+
+    private decimal OtherSideAmount(decimal selectedAmount) =>
+        IncludedTotalAssetValue() - selectedAmount;
+
+    private decimal ShareDelta(decimal selectedAmount) =>
+        selectedAmount - OtherSideAmount(selectedAmount);
+
+    private static string SignedMoney(decimal amount)
+    {
+        if (amount < 0m)
+        {
+            return "$-" + Math.Abs(amount).ToString("N2", CultureInfo.CurrentCulture);
+        }
+        return "$" + amount.ToString("N2", CultureInfo.CurrentCulture);
+    }
+
+    private string SummaryDeltaText(decimal selectedAmount) =>
+        SignedMoney(ShareDelta(selectedAmount));
+
+    private string SummaryDeltaClass(decimal selectedAmount)
+    {
+        var delta = ShareDelta(selectedAmount);
+        if (delta < 0m)
+        {
+            return "adw-delta-neg";
+        }
+        if (delta > 0m)
+        {
+            return "adw-delta-pos";
+        }
+        return "adw-delta-zero";
+    }
+
+    private string OtherSideName()
+    {
+        if (_users.Count == 2)
+        {
+            return _users.FirstOrDefault(u => u.UserId != _selectedUserId)?.FullName ?? "Other side";
+        }
+
+        return "Other side";
+    }
+
+    private static string AllocationPctText(decimal scenarioAmount, decimal groupTotal)
+    {
+        if (groupTotal <= 0m)
+        {
+            return "—";
+        }
+
+        var pct = scenarioAmount / groupTotal;
+        return pct.ToString("P1", CultureInfo.CurrentCulture);
+    }
+
+    private static decimal DeltaFromOtherSide(decimal scenarioAmount, decimal groupTotal)
+    {
+        var otherSideAmount = groupTotal - scenarioAmount;
+        return scenarioAmount - otherSideAmount;
+    }
+
+    private static string DeltaMoneyText(decimal scenarioAmount, decimal groupTotal)
+    {
+        var delta = DeltaFromOtherSide(scenarioAmount, groupTotal);
+        if (delta < 0m)
+        {
+            return "$-" + Math.Abs(delta).ToString("N2", CultureInfo.CurrentCulture);
+        }
+        return "$" + delta.ToString("N2", CultureInfo.CurrentCulture);
+    }
+
+    private static string DeltaClass(decimal scenarioAmount, decimal groupTotal)
+    {
+        var delta = DeltaFromOtherSide(scenarioAmount, groupTotal);
+        if (delta > 0m)
+        {
+            return "adw-delta-pos";
+        }
+        if (delta < 0m)
+        {
+            return "adw-delta-neg";
+        }
+        return "adw-delta-zero";
+    }
+
+    private string SelectedUserName() =>
+        _users.FirstOrDefault(u => u.UserId == _selectedUserId)?.FullName ?? "Selected user";
+
+    private AssetDivisionWhatIfPdfModel BuildPdfModel()
+    {
+        var groups = DivisionGroups()
+            .Where(g => g.Assets.Count > 0)
+            .Select(g =>
+            {
+                var pdfAssets = g.Assets.Where(asset => !asset.ExcludeFromDivision).ToList();
+                var rows = pdfAssets.Select(asset => new AssetDivisionWhatIfPdfRow(
+                    asset.Name,
+                    asset.AssetTypeName ?? "—",
+                    asset.CurrentValue,
+                    CurrentPercent(asset.AssetId),
+                    ScenarioPercent(_scenario1, asset.AssetId),
+                    ScenarioPercent(_scenario2, asset.AssetId),
+                    ScenarioPercent(_scenario3, asset.AssetId)))
+                    .ToList();
+
+                return new AssetDivisionWhatIfPdfGroup(
+                    g.Label,
+                    pdfAssets.Sum(a => a.CurrentValue),
+                    pdfAssets.Sum(a => AssignedAmount(a, CurrentPercent(a.AssetId))),
+                    pdfAssets.Sum(a => AssignedAmount(a, ScenarioPercent(_scenario1, a.AssetId))),
+                    pdfAssets.Sum(a => AssignedAmount(a, ScenarioPercent(_scenario2, a.AssetId))),
+                    pdfAssets.Sum(a => AssignedAmount(a, ScenarioPercent(_scenario3, a.AssetId))),
+                    rows);
+            })
+            .Where(g => g.Rows.Count > 0)
+            .ToList();
+
+        return new AssetDivisionWhatIfPdfModel(
+            SelectedUserName(),
+            OtherSideName(),
+            DivisionAssets().Sum(a => a.CurrentValue),
+            CurrentTotalAmount(),
+            ScenarioTotalAmount(_scenario1),
+            ScenarioTotalAmount(_scenario2),
+            ScenarioTotalAmount(_scenario3),
+            groups);
+    }
+
+    private async Task<IJSObjectReference> PdfModuleAsync() =>
+        _pdfModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/pdf.js");
+
+    private async Task OpenPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("openFromStream", streamRef);
+    }
+
+    private async Task DownloadPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("downloadFromStream",
+            $"FinSight-Asset-Division-WhatIf-{DateTime.Now:yyyyMMdd}.pdf", streamRef);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_pdfModule is not null)
+        {
+            try { await _pdfModule.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+}

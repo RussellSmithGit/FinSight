@@ -12,6 +12,31 @@
     gap: 0.5rem;
 }
 
+.tx-bulk-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+    margin-bottom: 0.25rem;
+}
+
+.tx-bulk-count {
+    font-weight: 600;
+    min-width: 90px;
+}
+
+.tx-row-check {
+    width: 16px;
+    height: 16px;
+}
+
+.tx-check-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
 .tx-pager-row {
     display: flex;
     align-items: flex-end;

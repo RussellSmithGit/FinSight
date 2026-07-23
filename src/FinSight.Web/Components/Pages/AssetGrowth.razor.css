@@ -1,0 +1,158 @@
+.ag-page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.ag-toolbar {
+    display: flex;
+    gap: 8px;
+}
+
+.ag-card-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 0.5rem;
+}
+
+.ag-inputs {
+    display: flex;
+    align-items: end;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.ag-summary {
+    color: var(--neutral-foreground-hint, #666);
+    font-size: 0.92rem;
+}
+
+.ag-hint {
+    margin-top: 0.55rem;
+    color: var(--neutral-foreground-hint, #666);
+    font-size: 0.9rem;
+}
+
+.ag-error {
+    margin-top: 0.55rem;
+    color: #B3261E;
+    font-weight: 600;
+}
+
+.ag-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--type-ramp-base-font-size);
+}
+
+.ag-table th,
+.ag-table td {
+    padding: 0.38rem 0.44rem;
+    border-bottom: 1px solid var(--neutral-stroke-divider-rest, #e0e0e0);
+    vertical-align: middle;
+}
+
+.ag-table th.num,
+.ag-table td.num {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.ag-table tbody tr:nth-child(even) {
+    background: var(--neutral-fill-stealth-hover, #f8f9fb);
+}
+
+.ag-strong {
+    font-weight: 700;
+}
+
+.ag-empty,
+.ag-empty-row {
+    color: var(--neutral-foreground-hint, #666);
+}
+
+.ag-empty-row {
+    text-align: center;
+    padding: 1rem 0.5rem;
+}
+
+.ag-neg {
+    color: #B3261E !important;
+}
+
+.ag-chart {
+    width: 100%;
+    height: 493px;
+    border: 1px solid var(--neutral-stroke-divider-rest, #e0e0e0);
+    border-radius: 4px;
+    background: #fff;
+}
+
+.ag-legend {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    margin-bottom: 6px;
+    color: var(--neutral-foreground-hint, #666);
+    font-size: 0.86rem;
+}
+
+.ag-legend-swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    margin-right: 6px;
+}
+
+.ag-my { background: #3E4967; }
+.ag-employer { background: #8EAD60; }
+.ag-change { background: #C88A2E; }
+.ag-ending { background: #7B4FA1; }
+
+.ag-grid-line {
+    stroke: #E2E6EE;
+    stroke-width: 1;
+}
+
+.ag-zero-line {
+    stroke: #9AA5BA;
+    stroke-width: 1;
+}
+
+.ag-my-fill {
+    fill: #3E4967;
+}
+
+.ag-employer-fill {
+    fill: #8EAD60;
+}
+
+.ag-change-fill {
+    fill: #C88A2E;
+}
+
+.ag-ending-line {
+    fill: none;
+    stroke: #7B4FA1;
+    stroke-width: 2.2;
+}
+
+.ag-ending-dot {
+    fill: #7B4FA1;
+}
+
+.ag-axis-text {
+    fill: #5C6475;
+    font-size: 10px;
+    font-family: Segoe UI, Arial, sans-serif;
+}
+
+.ag-axis-neg {
+    fill: #B3261E;
+}

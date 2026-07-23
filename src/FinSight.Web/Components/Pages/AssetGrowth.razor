@@ -1,0 +1,797 @@
+@page "/assets/growth"
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject IAssetRepository AssetRepo
+@inject AuthenticationStateProvider AuthState
+@inject AssetGrowthPdfService Pdf
+@inject IJSRuntime JS
+@using FinSight.Core.Models
+@using FinSight.Web.Services
+@using System.Globalization
+
+<PageTitle>Asset Growth · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.AssetsGrowth">
+<div class="ag-page-head">
+    <h1>Asset Growth</h1>
+    @if (_assetIdText is not null && _rows.Count > 0)
+    {
+        <div class="ag-toolbar">
+            <FluentButton Appearance="Appearance.Neutral" OnClick="OpenPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open PDF</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" OnClick="DownloadPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ArrowDownload())">Download PDF</FluentButton>
+        </div>
+    }
+</div>
+
+@if (_ownerUserId == 0)
+{
+    <Splash Message="Loading..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="16">
+        <FluentCard>
+            <div class="ag-card-header">
+                <FluentLabel Typo="Typography.H5">Asset selection</FluentLabel>
+            </div>
+            <div class="ag-inputs">
+                <FluentSelect TOption="string" Label="Asset" Value="@(_assetIdText ?? CombinedAssetKey)"
+                              ValueChanged="@OnAssetSelectionChangedAsync" Width="320px" Height="320px">
+                    <FluentOption Value="@CombinedAssetKey">All 401k assets (combined)</FluentOption>
+                    @foreach (var a in _assets)
+                    {
+                        <FluentOption Value="@a.AssetId.ToString()">@a.Name</FluentOption>
+                    }
+                </FluentSelect>
+                @if (IsSpecificAssetSelected)
+                {
+                    <FluentButton Appearance="Appearance.Neutral" OnClick="AddYearRow">Add year</FluentButton>
+                    <FluentButton Appearance="Appearance.Accent" OnClick="SaveAllAsync">Save changes</FluentButton>
+                }
+            </div>
+            @if (!string.IsNullOrWhiteSpace(_error))
+            {
+                <div class="ag-error">@_error</div>
+            }
+            @if (_assetIdText is not null)
+            {
+                <div class="ag-hint">
+                    Annual return = change in value / (starting balance + 50% of total contributions).
+                    Annualized return = geometric mean of yearly returns.
+                </div>
+            }
+        </FluentCard>
+
+        @if (_assets.Count == 0)
+        {
+            <FluentCard>
+                <div class="ag-empty">No 401k assets found. Add a 401k asset on the Assets page.</div>
+            </FluentCard>
+        }
+        else
+        {
+            var rows = OrderedRows();
+            <FluentCard>
+                <div class="ag-card-header">
+                    <FluentLabel Typo="Typography.H5">Yearly growth entries</FluentLabel>
+                    @if (AnnualizedReturnPct(rows) is { } cagr)
+                    {
+                        <span class="ag-summary">Annualized return: <strong class="@ValueClass(cagr)">@Pct(cagr)</strong></span>
+                    }
+                </div>
+                <table class="ag-table">
+                    <thead>
+                        <tr>
+                            <th class="num">Year</th>
+                            <th class="num">Starting value</th>
+                            <th class="num">My contribution</th>
+                            <th class="num">Employer contribution</th>
+                            <th class="num">Change in value</th>
+                            <th class="num">Ending balance</th>
+                            <th class="num">Annual return</th>
+                            @if (IsSpecificAssetSelected)
+                            {
+                                <th>Actions</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (_rows.Count == 0)
+                        {
+                            <tr><td colspan="@(IsSpecificAssetSelected ? 8 : 7)" class="ag-empty-row">No rows yet.</td></tr>
+                        }
+                        @foreach (var row in rows)
+                        {
+                            <tr @key="row.LocalKey">
+                                <td class="num">
+                                    @if (IsSpecificAssetSelected)
+                                    {
+                                        <FluentNumberField TValue="int?" @bind-Value="row.Year" @bind-Value:after="Recalc"
+                                                           Min="1900" Max="2200" Style="width:94px;" />
+                                    }
+                                    else
+                                    {
+                                        @row.Year
+                                    }
+                                </td>
+                                <td class="num @ValueClass(row.StartingBalance ?? 0m)">
+                                    @if (IsSpecificAssetSelected)
+                                    {
+                                        <FluentNumberField TValue="decimal?" @bind-Value="row.StartingBalance" @bind-Value:after="Recalc"
+                                                           Step="100m" Format="C2" Style="width:145px;" />
+                                    }
+                                    else
+                                    {
+                                       <span class="@ValueClass(row.StartingBalance ?? 0m)">@Money(row.StartingBalance ?? 0m)</span>
+                                    }
+                                </td>
+                                <td class="num @ValueClass(row.MyContribution ?? 0m)">
+                                    @if (IsSpecificAssetSelected)
+                                    {
+                                        <FluentNumberField TValue="decimal?" @bind-Value="row.MyContribution" @bind-Value:after="Recalc"
+                                                           Step="100m" Format="C2" Style="width:145px;" />
+                                    }
+                                    else
+                                    {
+                                       <span class="@ValueClass(row.MyContribution ?? 0m)">@Money(row.MyContribution ?? 0m)</span>
+                                    }
+                                </td>
+                                <td class="num @ValueClass(row.EmployerContribution ?? 0m)">
+                                    @if (IsSpecificAssetSelected)
+                                    {
+                                        <FluentNumberField TValue="decimal?" @bind-Value="row.EmployerContribution" @bind-Value:after="Recalc"
+                                                           Step="100m" Format="C2" Style="width:145px;" />
+                                    }
+                                    else
+                                    {
+                                       <span class="@ValueClass(row.EmployerContribution ?? 0m)">@Money(row.EmployerContribution ?? 0m)</span>
+                                    }
+                                </td>
+                                <td class="num @ValueClass(row.ChangeInValue ?? 0m)">
+                                    @if (IsSpecificAssetSelected)
+                                    {
+                                        <FluentNumberField TValue="decimal?" @bind-Value="row.ChangeInValue" @bind-Value:after="Recalc"
+                                                           Step="100m" Format="C2" Style="width:145px;" />
+                                    }
+                                    else
+                                    {
+                                       <span class="@ValueClass(row.ChangeInValue ?? 0m)">@Money(row.ChangeInValue ?? 0m)</span>
+                                    }
+                                </td>
+                                <td class="num ag-strong @ValueClass(EndingBalance(row))">@Money(EndingBalance(row))</td>
+                                <td class="num @ValueClass(AnnualReturnPct(row))">@DisplayPct(AnnualReturnPct(row))</td>
+                                @if (IsSpecificAssetSelected)
+                                {
+                                    <td>
+                                        <FluentButton Appearance="Appearance.Stealth"
+                                                      IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Delete())"
+                                                      OnClick="@(() => DeleteRowAsync(row))" />
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </FluentCard>
+
+            @if (rows.Count > 1)
+            {
+                <FluentCard>
+                    <div class="ag-card-header">
+                        <FluentLabel Typo="Typography.H5">401k Activity (Contributions, Change in value, Ending Balance)</FluentLabel>
+                    </div>
+                    <div class="ag-legend">
+                        <span><span class="ag-legend-swatch ag-my"></span>My contribution</span>
+                        <span><span class="ag-legend-swatch ag-employer"></span>Employer contribution</span>
+                        <span><span class="ag-legend-swatch ag-change"></span>Change in value</span>
+                        <span><span class="ag-legend-swatch ag-ending"></span>Ending balance</span>
+                    </div>
+                    <svg class="ag-chart" viewBox="0 0 700 493" role="img" aria-label="401k activity by year">
+                        @foreach (var y in ChartYGrid(rows))
+                        {
+                            <line x1="50" y1="@F(y.Y)" x2="640" y2="@F(y.Y)" class="ag-grid-line" />
+                            <svg:text x="6" y="@F(y.Y + 4)" class="ag-axis-text @(y.Value < 0m ? "ag-axis-neg" : null)">@MoneyShort(y.Value)</svg:text>
+                        }
+                        @foreach (var y in EndingYGrid(rows))
+                        {
+                            <svg:text x="696" y="@F(y.Y + 4)" class="ag-axis-text" text-anchor="end">@MoneyShort(y.Value)</svg:text>
+                        }
+                        @if (ZeroLineY(rows) is { } z)
+                        {
+                            <line x1="50" y1="@F(z)" x2="640" y2="@F(z)" class="ag-zero-line" />
+                        }
+                        @foreach (var p in BuildChartBars(rows))
+                        {
+                            if (p.MyHeight > 0f)
+                            {
+                                <rect x="@F(p.StackX)" y="@F(p.MyY)" width="@F(p.BarWidth)" height="@F(p.MyHeight)" class="ag-my-fill" />
+                            }
+                            if (p.EmployerHeight > 0f)
+                            {
+                                <rect x="@F(p.StackX)" y="@F(p.EmployerY)" width="@F(p.BarWidth)" height="@F(p.EmployerHeight)" class="ag-employer-fill" />
+                            }
+                            if (p.ChangeHeight > 0f)
+                            {
+                                <rect x="@F(p.ChangeX)" y="@F(p.ChangeY)" width="@F(p.BarWidth)" height="@F(p.ChangeHeight)" class="ag-change-fill" />
+                            }
+                            <svg:text x="@F(p.CenterX)" y="445" class="ag-axis-text" text-anchor="middle">@p.Year</svg:text>
+                        }
+                        <polyline points="@EndingLinePoints(rows)" class="ag-ending-line" />
+                        @foreach (var p in BuildChartBars(rows))
+                        {
+                            <circle cx="@F(p.CenterX)" cy="@F(p.EndingY)" r="3.2" class="ag-ending-dot" />
+                        }
+                    </svg>
+                </FluentCard>
+            }
+        }
+    </FluentStack>
+}
+</RequirePage>
+
+@code {
+    private const string CombinedAssetKey = "__all401k__";
+    private int _ownerUserId;
+    private List<Asset> _assets = new();
+    private string? _assetIdText = CombinedAssetKey;
+    private readonly List<GrowthRow> _rows = new();
+    private string? _error;
+    private int _nextLocalKey = 1;
+    private IJSObjectReference? _pdfModule;
+    private bool IsSpecificAssetSelected => int.TryParse(_assetIdText, out _);
+    private int _assetLoadRequestId;
+
+    private sealed class GrowthRow
+    {
+        public int LocalKey { get; init; }
+        public int AssetGrowthEntryId { get; set; }
+        public int? Year { get; set; }
+        public decimal? StartingBalance { get; set; }
+        public decimal? MyContribution { get; set; }
+        public decimal? EmployerContribution { get; set; }
+        public decimal? ChangeInValue { get; set; }
+    }
+
+    private sealed record ChartBars(
+        int Year,
+        float CenterX,
+        float StackX,
+        float ChangeX,
+        float BarWidth,
+        float MyY,
+        float MyHeight,
+        float EmployerY,
+        float EmployerHeight,
+        float ChangeY,
+        float ChangeHeight,
+        float EndingY);
+    private sealed record YGridPoint(float Y, decimal Value);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (!int.TryParse(idClaim, out var id))
+        {
+            return;
+        }
+
+        _ownerUserId = id;
+        _assets = (await AssetRepo.GetByOwnerAsync(_ownerUserId))
+            .Where(a => string.Equals(a.AssetTypeName, "401k", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(a => a.Name)
+            .ToList();
+        _assetIdText = _assets.Count == 0 ? null : CombinedAssetKey;
+        await OnAssetChangedAsync();
+    }
+
+    private async Task OnAssetSelectionChangedAsync(string? value)
+    {
+        var next = string.IsNullOrWhiteSpace(value) ? CombinedAssetKey : value;
+        if (string.Equals(_assetIdText, next, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _assetIdText = next;
+        await OnAssetChangedAsync();
+    }
+
+    private async Task OnAssetChangedAsync()
+    {
+        var requestId = Interlocked.Increment(ref _assetLoadRequestId);
+        _error = null;
+        _rows.Clear();
+        if (_assetIdText == CombinedAssetKey)
+        {
+            var byYear = new Dictionary<int, GrowthRow>();
+            foreach (var asset in _assets)
+            {
+                var combinedEntries = await AssetRepo.GetGrowthByAssetAsync(_ownerUserId, asset.AssetId, CancellationToken.None);
+                if (requestId != _assetLoadRequestId)
+                {
+                    return;
+                }
+                foreach (var e in combinedEntries)
+                {
+                    if (!byYear.TryGetValue(e.Year, out var row))
+                    {
+                        row = new GrowthRow
+                        {
+                            LocalKey = _nextLocalKey++,
+                            Year = e.Year,
+                            StartingBalance = 0m,
+                            MyContribution = 0m,
+                            EmployerContribution = 0m,
+                            ChangeInValue = 0m
+                        };
+                        byYear[e.Year] = row;
+                    }
+
+                    row.StartingBalance = (row.StartingBalance ?? 0m) + e.StartingBalance;
+                    row.MyContribution = (row.MyContribution ?? 0m) + e.MyContribution;
+                    row.EmployerContribution = (row.EmployerContribution ?? 0m) + e.EmployerContribution;
+                    row.ChangeInValue = (row.ChangeInValue ?? 0m) + e.ChangeInValue;
+                }
+            }
+
+            if (requestId != _assetLoadRequestId)
+            {
+                return;
+            }
+            _rows.AddRange(byYear.Values.OrderBy(r => r.Year));
+            StateHasChanged();
+            return;
+        }
+
+        if (!int.TryParse(_assetIdText, out var assetId))
+        {
+            StateHasChanged();
+            return;
+        }
+
+        var entries = await AssetRepo.GetGrowthByAssetAsync(_ownerUserId, assetId, CancellationToken.None);
+        if (requestId != _assetLoadRequestId)
+        {
+            return;
+        }
+        foreach (var e in entries.OrderBy(x => x.Year))
+        {
+            _rows.Add(new GrowthRow
+            {
+                LocalKey = _nextLocalKey++,
+                AssetGrowthEntryId = e.AssetGrowthEntryId,
+                Year = e.Year,
+                StartingBalance = e.StartingBalance,
+                MyContribution = e.MyContribution,
+                EmployerContribution = e.EmployerContribution,
+                ChangeInValue = e.ChangeInValue
+            });
+        }
+
+        if (_rows.Count == 0 && IsSpecificAssetSelected && requestId == _assetLoadRequestId)
+        {
+            AddYearRow();
+        }
+
+        if (requestId != _assetLoadRequestId)
+        {
+            return;
+        }
+        StateHasChanged();
+    }
+
+    private void AddYearRow()
+    {
+        if (!IsSpecificAssetSelected)
+        {
+            return;
+        }
+        _error = null;
+        var fallbackYear = DateTime.Today.Year;
+        decimal? startingFromPrevious = null;
+        if (int.TryParse(_assetIdText, out var assetId))
+        {
+            var asset = _assets.FirstOrDefault(a => a.AssetId == assetId);
+            fallbackYear = asset?.ValueAsOf?.Year ?? fallbackYear;
+        }
+
+        var ordered = OrderedRows();
+        var nextYear = _rows.Count == 0 ? fallbackYear : Math.Max(_rows.Max(r => r.Year ?? fallbackYear) + 1, fallbackYear);
+        if (ordered.Count > 0)
+        {
+            var prev = ordered
+                .Where(r => r.Year is not null)
+                .OrderBy(r => r.Year)
+                .LastOrDefault();
+            if (prev is not null)
+            {
+                nextYear = (prev.Year ?? fallbackYear) + 1;
+                startingFromPrevious = EndingBalance(prev);
+            }
+        }
+
+        _rows.Add(new GrowthRow
+        {
+            LocalKey = _nextLocalKey++,
+            Year = nextYear,
+            StartingBalance = startingFromPrevious
+        });
+        StateHasChanged();
+    }
+
+    private async Task DeleteRowAsync(GrowthRow row)
+    {
+        if (!IsSpecificAssetSelected)
+        {
+            return;
+        }
+        _error = null;
+        if (row.AssetGrowthEntryId != 0)
+        {
+            await AssetRepo.DeleteGrowthEntryAsync(row.AssetGrowthEntryId, _ownerUserId, CancellationToken.None);
+        }
+        _rows.Remove(row);
+        StateHasChanged();
+    }
+
+    private async Task SaveAllAsync()
+    {
+        if (!IsSpecificAssetSelected)
+        {
+            return;
+        }
+        _error = null;
+        if (!int.TryParse(_assetIdText, out var assetId))
+        {
+            return;
+        }
+
+        if (_rows.Count == 0)
+        {
+            _error = "Add at least one yearly row before saving.";
+            return;
+        }
+
+        if (_rows.Any(r => r.Year is null))
+        {
+            _error = "Every row must include a valid year.";
+            return;
+        }
+
+        var years = _rows.Select(r => r.Year!.Value).ToList();
+        if (years.Count != years.Distinct().Count())
+        {
+            _error = "Each year can only appear once per asset.";
+            return;
+        }
+
+        foreach (var row in OrderedRows())
+        {
+            row.AssetGrowthEntryId = await AssetRepo.UpsertGrowthEntryAsync(new AssetGrowthEntry
+            {
+                AssetGrowthEntryId = row.AssetGrowthEntryId,
+                AssetId = assetId,
+                OwnerUserId = _ownerUserId,
+                Year = row.Year!.Value,
+                StartingBalance = row.StartingBalance ?? 0m,
+                MyContribution = row.MyContribution ?? 0m,
+                EmployerContribution = row.EmployerContribution ?? 0m,
+                ChangeInValue = row.ChangeInValue ?? 0m,
+                Dividends = 0m
+            }, CancellationToken.None);
+        }
+
+        StateHasChanged();
+    }
+
+    private List<GrowthRow> OrderedRows() =>
+        _rows
+            .OrderBy(r => r.Year ?? int.MaxValue)
+            .ThenBy(r => r.LocalKey)
+            .ToList();
+
+    private static decimal EndingBalance(GrowthRow row) =>
+        Math.Round(
+            (row.StartingBalance ?? 0m)
+            + (row.MyContribution ?? 0m)
+            + (row.EmployerContribution ?? 0m)
+            + (row.ChangeInValue ?? 0m), 2);
+
+    private static decimal? AnnualReturnPct(GrowthRow row)
+    {
+        var contributions = (row.MyContribution ?? 0m) + (row.EmployerContribution ?? 0m);
+        var investedBase = (row.StartingBalance ?? 0m) + (contributions / 2m);
+        if (investedBase <= 0m)
+        {
+            return null;
+        }
+        var gain = row.ChangeInValue ?? 0m;
+        return Math.Round((gain / investedBase) * 100m, 2);
+    }
+
+    private static decimal? AnnualizedReturnPct(IReadOnlyList<GrowthRow> rows)
+    {
+        var annualRates = rows
+            .Select(AnnualReturnPct)
+            .Where(r => r is not null)
+            .Select(r => r!.Value / 100m)
+            .ToList();
+
+        if (annualRates.Count == 0)
+        {
+            return null;
+        }
+
+        // Geometric mean of yearly rates: (Π(1+r))^(1/n)-1
+        double product = 1d;
+        foreach (var r in annualRates)
+        {
+            // Avoid invalid roots from <= -100% rates.
+            if (r <= -1m)
+            {
+                return null;
+            }
+            product *= (double)(1m + r);
+        }
+
+        var geo = Math.Pow(product, 1d / annualRates.Count) - 1d;
+        return Math.Round((decimal)geo * 100m, 2);
+    }
+
+    private static List<ChartBars> BuildChartBars(IReadOnlyList<GrowthRow> rows)
+    {
+        var typed = rows
+            .Where(r => r.Year is not null)
+            .Select(r => new
+            {
+                Year = r.Year!.Value,
+                My = Math.Max(r.MyContribution ?? 0m, 0m),
+                Employer = Math.Max(r.EmployerContribution ?? 0m, 0m),
+                Change = r.ChangeInValue ?? 0m,
+                Ending = EndingBalance(r)
+            })
+            .OrderBy(r => r.Year)
+            .ToList();
+        if (typed.Count == 0)
+        {
+            return new List<ChartBars>();
+        }
+
+        const float left = 50f;
+        const float right = 640f;
+        const float top = 16f;
+        const float bottom = 396f;
+
+        var (pMin, pMax) = PrimaryChartDomain(rows);
+        var pRange = pMax - pMin;
+        if (pRange <= 0m) pRange = 1m;
+        float mapPrimaryY(decimal value) => top + (float)((pMax - value) / pRange) * (bottom - top);
+
+        var (eMin, eMax) = EndingChartDomain(rows);
+        var eRange = eMax - eMin;
+        if (eRange <= 0m) eRange = 1m;
+        float mapEndingY(decimal value) => top + (float)((eMax - value) / eRange) * (bottom - top);
+
+        var zeroY = mapPrimaryY(0m);
+
+        var width = right - left;
+        var slot = typed.Count == 0 ? 0f : width / typed.Count;
+        var barWidth = Math.Clamp(slot * 0.25f, 8f, 24f);
+        var gap = Math.Max(4f, slot * 0.12f);
+
+        var points = new List<ChartBars>(typed.Count);
+        for (var i = 0; i < typed.Count; i++)
+        {
+            var center = left + slot * i + (slot / 2f);
+            var stackX = center - barWidth - (gap / 2f);
+            var changeX = center + (gap / 2f);
+
+            var employerTopValue = typed[i].Employer;
+            var stackTopValue = typed[i].Employer + typed[i].My;
+            var employerY = mapPrimaryY(employerTopValue);
+            var employerBottomY = zeroY;
+            var employerHeight = Math.Abs(employerBottomY - employerY);
+            employerY = Math.Min(employerY, employerBottomY);
+
+            var myY = mapPrimaryY(stackTopValue);
+            var myBottomY = mapPrimaryY(employerTopValue);
+            var myHeight = Math.Abs(myBottomY - myY);
+            myY = Math.Min(myY, myBottomY);
+
+            var changeTopY = mapPrimaryY(Math.Max(typed[i].Change, 0m));
+            var changeBottomY = mapPrimaryY(Math.Min(typed[i].Change, 0m));
+            var changeY = Math.Min(changeTopY, changeBottomY);
+            var changeHeight = Math.Abs(changeBottomY - changeTopY);
+
+            points.Add(new ChartBars(
+                typed[i].Year,
+                center,
+                stackX,
+                changeX,
+                barWidth,
+                myY,
+                myHeight,
+                employerY,
+                employerHeight,
+                changeY,
+                changeHeight,
+                mapEndingY(typed[i].Ending)));
+        }
+        return points;
+    }
+
+    private static IEnumerable<YGridPoint> ChartYGrid(IReadOnlyList<GrowthRow> rows)
+    {
+        var (min, max) = PrimaryChartDomain(rows);
+        var spread = max - min;
+        if (spread <= 0m) spread = 1m;
+
+        var list = new List<YGridPoint>(5);
+        const float top = 16f;
+        const float bottom = 396f;
+        for (var i = 0; i <= 4; i++)
+        {
+            var ratio = i / 4m;
+            var val = max - spread * ratio;
+            var y = top + (bottom - top) * (float)ratio;
+            list.Add(new YGridPoint(y, val));
+        }
+        return list;
+    }
+
+    private static IEnumerable<YGridPoint> EndingYGrid(IReadOnlyList<GrowthRow> rows)
+    {
+        var (min, max) = EndingChartDomain(rows);
+        var spread = max - min;
+        if (spread <= 0m) spread = 1m;
+
+        var list = new List<YGridPoint>(5);
+        const float top = 16f;
+        const float bottom = 396f;
+        for (var i = 0; i <= 4; i++)
+        {
+            var ratio = i / 4m;
+            var val = max - spread * ratio;
+            var y = top + (bottom - top) * (float)ratio;
+            list.Add(new YGridPoint(y, val));
+        }
+        return list;
+    }
+
+    private static float? ZeroLineY(IReadOnlyList<GrowthRow> rows)
+    {
+        var (min, max) = PrimaryChartDomain(rows);
+        if (min > 0m || max < 0m) return null;
+        const float top = 16f;
+        const float bottom = 396f;
+        var spread = max - min;
+        if (spread <= 0m) spread = 1m;
+        return top + (float)((max - 0m) / spread) * (bottom - top);
+    }
+
+    private static string EndingLinePoints(IReadOnlyList<GrowthRow> rows) =>
+        string.Join(" ", BuildChartBars(rows).Select(p => $"{F(p.CenterX)},{F(p.EndingY)}"));
+
+    private static (decimal Min, decimal Max) PrimaryChartDomain(IReadOnlyList<GrowthRow> rows)
+    {
+        var typed = rows
+            .Where(r => r.Year is not null)
+            .Select(r =>
+            {
+                var my = Math.Max(r.MyContribution ?? 0m, 0m);
+                var employer = Math.Max(r.EmployerContribution ?? 0m, 0m);
+                var change = r.ChangeInValue ?? 0m;
+                var ending = EndingBalance(r);
+                return new { Stack = my + employer, Change = change, Ending = ending };
+            })
+            .ToList();
+        if (typed.Count == 0) return (0m, 1m);
+
+        var max = typed.Max(t => Math.Max(t.Stack, t.Change));
+        var min = typed.Min(t => Math.Min(0m, t.Change));
+        if (min == max) max = min + 1m;
+        return (min, max);
+    }
+
+    private static (decimal Min, decimal Max) EndingChartDomain(IReadOnlyList<GrowthRow> rows)
+    {
+        var typed = rows
+            .Where(r => r.Year is not null)
+            .Select(EndingBalance)
+            .ToList();
+        if (typed.Count == 0) return (0m, 1m);
+
+        var min = typed.Min();
+        var max = typed.Max();
+        if (min == max) max = min + 1m;
+        return (min, max);
+    }
+
+    private static string Money(decimal value) => value.ToString("C2");
+    private static string MoneyShort(decimal value)
+    {
+        var abs = Math.Abs(value);
+        if (abs >= 1_000_000m) return $"{value / 1_000_000m:0.##}M";
+        if (abs >= 1_000m) return $"{value / 1_000m:0.#}k";
+        return value.ToString("0");
+    }
+
+    private static string DisplayPct(decimal? pct) => pct is null ? "—" : $"{pct.Value:0.##}%";
+    private static string ValueClass(decimal value) => value < 0m ? "ag-neg" : string.Empty;
+    private static string ValueClass(decimal? value) => value is < 0m ? "ag-neg" : string.Empty;
+    private static string Pct(decimal pct) => (pct / 100m).ToString("P2");
+    private static string F(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private string AssetName() =>
+        _assetIdText == CombinedAssetKey
+            ? "All 401k assets (combined)"
+            : int.TryParse(_assetIdText, out var assetId)
+            ? _assets.FirstOrDefault(a => a.AssetId == assetId)?.Name ?? "Asset"
+            : "Asset";
+
+    private AssetGrowthPdfModel BuildPdfModel()
+    {
+        var rows = OrderedRows()
+            .Where(r => r.Year is not null)
+            .Select(r =>
+            {
+                var my = r.MyContribution ?? 0m;
+                var employer = r.EmployerContribution ?? 0m;
+                var change = r.ChangeInValue ?? 0m;
+                var start = r.StartingBalance ?? 0m;
+                var ending = EndingBalance(r);
+                var annual = AnnualReturnPct(r);
+                return new AssetGrowthPdfYearRow(
+                    r.Year!.Value,
+                    start,
+                    my,
+                    employer,
+                    change,
+                    ending,
+                    annual);
+            })
+            .OrderBy(r => r.Year)
+            .ToList();
+
+        return new AssetGrowthPdfModel(
+            AssetName(),
+            rows,
+            AnnualizedReturnPct(OrderedRows()),
+            DateTime.Now);
+    }
+
+    private async Task<IJSObjectReference> PdfModuleAsync() =>
+        _pdfModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/pdf.js");
+
+    private async Task DownloadPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("downloadFromStream",
+            $"FinSight-Asset-Growth-{AssetName().Replace(' ', '-')}-{DateTime.Now:yyyyMMdd}.pdf", streamRef);
+    }
+
+    private async Task OpenPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("openFromStream", streamRef);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_pdfModule is not null)
+        {
+            try { await _pdfModule.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private void Recalc() => StateHasChanged();
+}

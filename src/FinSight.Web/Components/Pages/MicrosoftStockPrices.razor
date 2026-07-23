@@ -1,0 +1,383 @@
+@page "/assets/msft-prices"
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject IAssetRepository AssetRepo
+@inject AuthenticationStateProvider AuthState
+@inject MicrosoftStockPricesPdfService Pdf
+@inject IJSRuntime JS
+@using FinSight.Core.Models
+@using FinSight.Web.Services
+@using System.Globalization
+
+<PageTitle>Microsoft Stock Prices · FinSight</PageTitle>
+
+<RequirePage PageKey="@PageKeys.AssetsMsftPrices">
+<div class="msp-page-head">
+    <h1>Microsoft Stock Prices</h1>
+    @if (_ownerUserId != 0)
+    {
+        <div class="msp-toolbar">
+            <FluentButton Appearance="Appearance.Neutral" OnClick="OpenPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open PDF</FluentButton>
+            <FluentButton Appearance="Appearance.Neutral" OnClick="DownloadPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ArrowDownload())">Download PDF</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" OnClick="SaveAsync">Save</FluentButton>
+        </div>
+    }
+</div>
+
+@if (_ownerUserId == 0)
+{
+    <Splash Message="Loading..." />
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="16">
+        <FluentCard>
+            <FluentLabel Typo="Typography.Body">
+                Enter Microsoft stock price for each year (2016 to current year). Date is editable.
+            </FluentLabel>
+            @if (AnnualizedRorPct(OrderedRows()) is { } annualized)
+            {
+                <div class="msp-annualized">Annualized RoR: <strong>@DisplayPct(annualized)</strong></div>
+            }
+            @if (!string.IsNullOrWhiteSpace(_status))
+            {
+                <div class="msp-status">@_status</div>
+            }
+        </FluentCard>
+        @{
+            var rows = OrderedRows();
+        }
+        @if (rows.Any(r => r.Price is not null))
+        {
+            <FluentCard>
+                <div class="msp-card-head">
+                    <FluentLabel Typo="Typography.H5">MSFT Price and Annual Return</FluentLabel>
+                </div>
+                <div class="msp-legend">
+                    <span><span class="msp-swatch msp-price-swatch"></span>Price</span>
+                    <span><span class="msp-swatch msp-ror-swatch"></span>RoR %</span>
+                </div>
+                <svg class="msp-chart" viewBox="0 0 700 310" role="img" aria-label="MSFT price and annual rate of return">
+                    @foreach (var g in ChartGrid(rows))
+                    {
+                        <line x1="60" y1="@F(g.Y)" x2="610" y2="@F(g.Y)" class="msp-grid-line" />
+                        <svg:text x="6" y="@F(g.Y + 4)" class="msp-axis-text">@MoneyShort(g.LeftValue)</svg:text>
+                        <svg:text x="694" y="@F(g.Y + 4)" class="msp-axis-text" text-anchor="end">@PctShort(g.RightValue)</svg:text>
+                    }
+                    <polyline points="@PriceLinePoints(rows)" class="msp-price-line" />
+                    <polyline points="@RorLinePoints(rows)" class="msp-ror-line" />
+                    @foreach (var p in PricePoints(rows))
+                    {
+                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="3.2" class="msp-price-dot" />
+                    }
+                    @foreach (var p in RorPoints(rows))
+                    {
+                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="3.0" class="msp-ror-dot" />
+                    }
+                    @foreach (var x in XAxisPoints(rows))
+                    {
+                        <svg:text x="@F(x.X)" y="296" class="msp-axis-text" text-anchor="middle">@x.Year</svg:text>
+                    }
+                </svg>
+            </FluentCard>
+        }
+        <FluentCard>
+            <table class="msp-table">
+                <thead>
+                    <tr>
+                        <th>Year</th>
+                        <th>As of date</th>
+                        <th class="num">MSFT price</th>
+                        <th class="num">RoR %</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in rows)
+                    {
+                        <tr @key="row.Year">
+                            <td>@row.Year</td>
+                            <td>
+                                <FluentDatePicker @bind-Value="row.AsOfDate" Style="width:180px;" />
+                            </td>
+                            <td class="num">
+                                <FluentNumberField TValue="decimal?" @bind-Value="row.Price" @bind-Value:after="Recalc"
+                                                   Step="0.01m" Min="0" Format="C2" Style="width:180px;" />
+                            </td>
+                            <td class="num @(RowRor(row, rows) is < 0m ? "msp-neg" : null)">
+                                @DisplayPct(RowRor(row, rows))
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </FluentCard>
+    </FluentStack>
+}
+</RequirePage>
+
+@code {
+    private int _ownerUserId;
+    private readonly List<PriceRow> _rows = new();
+    private string? _status;
+    private IJSObjectReference? _pdfModule;
+
+    private sealed class PriceRow
+    {
+        public int MicrosoftStockPriceId { get; set; }
+        public int Year { get; set; }
+        public DateTime? AsOfDate { get; set; }
+        public decimal? Price { get; set; }
+    }
+
+    private sealed record AxisGridPoint(float Y, decimal LeftValue, decimal RightValue);
+    private sealed record ChartPoint(int Year, float X, float Y, decimal Value);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthState.GetAuthenticationStateAsync();
+        var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (!int.TryParse(idClaim, out var id))
+        {
+            return;
+        }
+
+        _ownerUserId = id;
+        var existing = (await AssetRepo.GetMicrosoftStockPricesByOwnerAsync(_ownerUserId, CancellationToken.None))
+            .ToDictionary(x => x.Year);
+
+        var currentYear = DateTime.Today.Year;
+        for (var year = 2016; year <= currentYear; year++)
+        {
+            if (existing.TryGetValue(year, out var e))
+            {
+                _rows.Add(new PriceRow
+                {
+                    MicrosoftStockPriceId = e.MicrosoftStockPriceId,
+                    Year = year,
+                    AsOfDate = e.AsOfDate.Date,
+                    Price = e.Price
+                });
+            }
+            else
+            {
+                _rows.Add(new PriceRow
+                {
+                    Year = year,
+                    AsOfDate = new DateTime(year, 4, 30),
+                    Price = null
+                });
+            }
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _status = null;
+        foreach (var row in OrderedRows())
+        {
+            if (row.Price is null)
+            {
+                continue;
+            }
+
+            row.MicrosoftStockPriceId = await AssetRepo.UpsertMicrosoftStockPriceAsync(new MicrosoftStockPrice
+            {
+                MicrosoftStockPriceId = row.MicrosoftStockPriceId,
+                OwnerUserId = _ownerUserId,
+                Year = row.Year,
+                AsOfDate = (row.AsOfDate ?? new DateTime(row.Year, 4, 30)).Date,
+                Price = row.Price.Value
+            }, CancellationToken.None);
+        }
+
+        _status = "Saved.";
+    }
+
+    private List<PriceRow> OrderedRows() => _rows.OrderBy(r => r.Year).ToList();
+
+    private static decimal? RowRor(PriceRow row, IReadOnlyList<PriceRow> rows)
+    {
+        var prev = rows.FirstOrDefault(r => r.Year == row.Year - 1);
+        if (prev is null) return null;
+        if (row.Price is not decimal current || prev.Price is not decimal prior || prior <= 0m) return null;
+        return Math.Round(((current / prior) - 1m) * 100m, 2);
+    }
+
+    private static (decimal Min, decimal Max) PriceDomain(IReadOnlyList<PriceRow> rows)
+    {
+        var vals = rows.Where(r => r.Price is not null).Select(r => r.Price!.Value).ToList();
+        if (vals.Count == 0) return (0m, 1m);
+        var min = vals.Min();
+        var max = vals.Max();
+        if (min == max) max = min + 1m;
+        return (min, max);
+    }
+
+    private static (decimal Min, decimal Max) RorDomain(IReadOnlyList<PriceRow> rows)
+    {
+        var vals = rows.Select(r => RowRor(r, rows)).Where(v => v is not null).Select(v => v!.Value).ToList();
+        if (vals.Count == 0) return (-1m, 1m);
+        var min = Math.Min(0m, vals.Min());
+        var max = Math.Max(0m, vals.Max());
+        if (min == max) max = min + 1m;
+        return (min, max);
+    }
+
+    private static IEnumerable<AxisGridPoint> ChartGrid(IReadOnlyList<PriceRow> rows)
+    {
+        var (pMin, pMax) = PriceDomain(rows);
+        var (rMin, rMax) = RorDomain(rows);
+        const float top = 18f;
+        const float bottom = 260f;
+        var list = new List<AxisGridPoint>(5);
+        for (var i = 0; i <= 4; i++)
+        {
+            var ratio = i / 4m;
+            var y = top + (bottom - top) * (float)ratio;
+            var left = pMax - (pMax - pMin) * ratio;
+            var right = rMax - (rMax - rMin) * ratio;
+            list.Add(new AxisGridPoint(y, left, right));
+        }
+        return list;
+    }
+
+    private static List<ChartPoint> XAxisPoints(IReadOnlyList<PriceRow> rows)
+    {
+        const float left = 60f;
+        const float right = 610f;
+        var ordered = rows.OrderBy(r => r.Year).ToList();
+        if (ordered.Count == 0) return new List<ChartPoint>();
+        var step = ordered.Count == 1 ? 0f : (right - left) / (ordered.Count - 1);
+        return ordered.Select((r, i) => new ChartPoint(r.Year, left + (step * i), 0f, 0m)).ToList();
+    }
+
+    private static List<ChartPoint> PricePoints(IReadOnlyList<PriceRow> rows)
+    {
+        var ordered = rows.OrderBy(r => r.Year).ToList();
+        var x = XAxisPoints(ordered);
+        var (min, max) = PriceDomain(ordered);
+        var range = max - min;
+        if (range <= 0m) range = 1m;
+        const float top = 18f;
+        const float bottom = 260f;
+
+        var points = new List<ChartPoint>();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            if (ordered[i].Price is not decimal val) continue;
+            var y = top + (float)((max - val) / range) * (bottom - top);
+            points.Add(new ChartPoint(ordered[i].Year, x[i].X, y, val));
+        }
+        return points;
+    }
+
+    private static List<ChartPoint> RorPoints(IReadOnlyList<PriceRow> rows)
+    {
+        var ordered = rows.OrderBy(r => r.Year).ToList();
+        var x = XAxisPoints(ordered);
+        var (min, max) = RorDomain(ordered);
+        var range = max - min;
+        if (range <= 0m) range = 1m;
+        const float top = 18f;
+        const float bottom = 260f;
+
+        var points = new List<ChartPoint>();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            var ror = RowRor(ordered[i], ordered);
+            if (ror is not decimal val) continue;
+            var y = top + (float)((max - val) / range) * (bottom - top);
+            points.Add(new ChartPoint(ordered[i].Year, x[i].X, y, val));
+        }
+        return points;
+    }
+
+    private static string PriceLinePoints(IReadOnlyList<PriceRow> rows) =>
+        string.Join(" ", PricePoints(rows).Select(p => $"{F(p.X)},{F(p.Y)}"));
+
+    private static string RorLinePoints(IReadOnlyList<PriceRow> rows) =>
+        string.Join(" ", RorPoints(rows).Select(p => $"{F(p.X)},{F(p.Y)}"));
+
+    private MicrosoftStockPricesPdfModel BuildPdfModel()
+    {
+        var rows = OrderedRows();
+        var pdfRows = rows.Select(r => new MicrosoftStockPricePdfRow(
+            r.Year,
+            (r.AsOfDate ?? new DateTime(r.Year, 4, 30)).Date,
+            r.Price,
+            RowRor(r, rows)))
+            .ToList();
+        return new MicrosoftStockPricesPdfModel(pdfRows, AnnualizedRorPct(rows), DateTime.Now);
+    }
+
+    private async Task<IJSObjectReference> PdfModuleAsync() =>
+        _pdfModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/pdf.js");
+
+    private async Task DownloadPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("downloadFromStream",
+            $"FinSight-MSFT-Prices-{DateTime.Now:yyyyMMdd}.pdf", streamRef);
+    }
+
+    private async Task OpenPdfAsync()
+    {
+        var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("openFromStream", streamRef);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_pdfModule is not null)
+        {
+            try { await _pdfModule.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private static string DisplayPct(decimal? value) => value is null ? "—" : $"{value.Value:0.##}%";
+    private static decimal? AnnualizedRorPct(IReadOnlyList<PriceRow> rows)
+    {
+        var rates = rows
+            .Select(r => RowRor(r, rows))
+            .Where(v => v is not null)
+            .Select(v => v!.Value / 100m)
+            .ToList();
+        if (rates.Count == 0)
+        {
+            return null;
+        }
+
+        double product = 1d;
+        foreach (var r in rates)
+        {
+            if (r <= -1m)
+            {
+                return null;
+            }
+            product *= (double)(1m + r);
+        }
+
+        var geo = Math.Pow(product, 1d / rates.Count) - 1d;
+        return Math.Round((decimal)geo * 100m, 2);
+    }
+    private static string MoneyShort(decimal value)
+    {
+        var abs = Math.Abs(value);
+        if (abs >= 1_000_000m) return $"{value / 1_000_000m:0.##}M";
+        if (abs >= 1_000m) return $"{value / 1_000m:0.#}k";
+        return value.ToString("0.##");
+    }
+    private static string PctShort(decimal value) => $"{value:0.##}%";
+    private static string F(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private void Recalc() => StateHasChanged();
+}

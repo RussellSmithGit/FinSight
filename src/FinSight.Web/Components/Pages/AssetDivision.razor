@@ -21,11 +21,61 @@
         <div class="asset-toolbar">
             <FluentButton Appearance="Appearance.Neutral" OnClick="OpenPdfAsync"
                           IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open PDF</FluentButton>
+            <FluentButton Appearance="Appearance.Neutral" OnClick="OpenSideBySideLandscapePdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open PDF (Side by side)</FluentButton>
+            <FluentButton Appearance="Appearance.Neutral" OnClick="OpenEvenSplitPdfAsync"
+                          IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open PDF (Hypothetical 50/50)</FluentButton>
             <FluentButton Appearance="Appearance.Accent" OnClick="DownloadPdfAsync"
                           IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ArrowDownload())">Download PDF</FluentButton>
         </div>
     }
 </div>
+
+@if (_showHypoDialog)
+{
+    <FluentDialog Modal="true" TrapFocus="true" aria-label="Hypothetical 50/50 split options">
+        <FluentDialogHeader>
+            <FluentLabel Typo="Typography.PaneHeader">Hypothetical 50/50 split</FluentLabel>
+        </FluentDialogHeader>
+        <FluentDialogBody>
+            @if (_hypoStep == 1)
+            {
+                <FluentLabel Typo="Typography.Body">Question 1: Which categories should be split 50/50?</FluentLabel>
+                <div style="margin-top:0.75rem;display:flex;flex-direction:column;gap:0.35rem;">
+                    @foreach (var kind in HypotheticalKinds())
+                    {
+                        <FluentCheckbox Label="@GroupLabelFor(kind)"
+                                        Value="@_hypoSplitKinds.GetValueOrDefault(kind)"
+                                        ValueChanged="@((bool v) => _hypoSplitKinds[kind] = v)" />
+                    }
+                </div>
+            }
+            else
+            {
+                <FluentLabel Typo="Typography.Body">Question 2: Which category should compensate to reach the 50/50 total?</FluentLabel>
+                <div style="margin-top:0.75rem;">
+                    <FluentSelect TOption="string" @bind-Value="_hypoCompensationKey" Label="Compensation category" Width="100%">
+                        @foreach (var kind in UnsplitHypotheticalKinds())
+                        {
+                            <FluentOption Value="@(((int)kind).ToString(CultureInfo.InvariantCulture))">@GroupLabelFor(kind)</FluentOption>
+                        }
+                    </FluentSelect>
+                </div>
+            }
+        </FluentDialogBody>
+        <FluentDialogFooter>
+            @if (_hypoStep == 1)
+            {
+                <FluentButton Appearance="Appearance.Accent" OnClick="AdvanceHypotheticalDialogAsync">Next</FluentButton>
+            }
+            else
+            {
+                <FluentButton Appearance="Appearance.Accent" OnClick="GenerateHypotheticalPdfAsync">Generate PDF</FluentButton>
+            }
+            <FluentButton Appearance="Appearance.Neutral" OnClick="CloseHypotheticalDialog">Cancel</FluentButton>
+        </FluentDialogFooter>
+    </FluentDialog>
+}
 
 @if (_userId == 0)
 {
@@ -86,20 +136,31 @@ else
                     <table class="asset-div-table">
                         <thead>
                             <tr>
-                                <th class="adt-asset">Stock</th>
-                                <th class="adt-val">Marital shares</th>
-                                <th class="adt-val">Value</th>
+                                <th class="adt-asset adt-sortable" @onclick='() => SetGroupSort(group.Kind, "name")'>
+                                    <span>Stock</span>@GroupSortIndicator(group.Kind, "name")
+                                </th>
+                                <th class="adt-val adt-sortable" @onclick='() => SetGroupSort(group.Kind, "shares")'>
+                                    <span>Marital shares</span>@GroupSortIndicator(group.Kind, "shares")
+                                </th>
+                                <th class="adt-val adt-sortable" @onclick='() => SetGroupSort(group.Kind, "value")'>
+                                    <span>Value</span>@GroupSortIndicator(group.Kind, "value")
+                                </th>
                                 <th class="adt-mode">Divide by</th>
-                                <th class="adt-excl">Exclude<br />from split</th>
+                                <th class="adt-excl adt-sortable" @onclick='() => SetGroupSort(group.Kind, "excluded")'>
+                                    <span>Exclude<br />from split</span>@GroupSortIndicator(group.Kind, "excluded")
+                                </th>
                                 @foreach (var u in _users)
                                 {
-                                    <th class="adt-user">@u.FullName</th>
+                                    var userSortKey = $"user:{u.UserId}";
+                                    <th class="adt-user adt-sortable" @onclick='() => SetGroupSort(group.Kind, userSortKey)'>
+                                        <span>@u.FullName</span>@GroupSortIndicator(group.Kind, userSortKey)
+                                    </th>
                                 }
                                 <th class="adt-rem">Unassigned</th>
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach (var a in group.Assets)
+                            @foreach (var a in SortedAssets(group))
                             {
                                 var assetId = a.AssetId;
                                 var excluded = a.ExcludeFromDivision;
@@ -162,6 +223,39 @@ else
                                     </td>
                                 </tr>
                             }
+                            @{
+                                var stockIncluded = group.Assets.Where(a => !a.ExcludeFromDivision).ToList();
+                                var totalStockValueAll = group.Assets.Sum(a => a.CurrentValue);
+                                var totalStockShares = stockIncluded.Sum(a => a.DivisibleShareQuantity);
+                                var totalStockValue = stockIncluded.Sum(a => a.CurrentValue);
+                                var totalAssignedStockShares = stockIncluded.Sum(a => AssignedShares(a.AssetId));
+                                var totalRemainingStockShares = totalStockShares - totalAssignedStockShares;
+                                var totalRemainingStockPct = totalStockShares > 0m ? totalRemainingStockShares / totalStockShares * 100m : 0m;
+                                var displayRemainingStockPct = DisplayRemainingPercent(totalRemainingStockPct);
+                                var displayRemainingStockShares = Math.Abs(totalRemainingStockPct) <= UnassignedPercentTolerance ? 0m : totalRemainingStockShares;
+                            }
+                            <tr class="adt-total-row">
+                                <td class="adt-asset">Total</td>
+                                <td class="adt-val">@totalStockShares.ToString("N2")</td>
+                                <td class="adt-val">
+                                    @totalStockValueAll.ToString("C2")
+                                    <span class="adt-calc-note">Included: @totalStockValue.ToString("C2")</span>
+                                </td>
+                                <td class="adt-mode">—</td>
+                                <td class="adt-excl">—</td>
+                                @foreach (var u in _users)
+                                {
+                                    var userTotalShares = stockIncluded.Sum(a => ShareQuantityOf(a, u.UserId));
+                                    var userTotalValue = stockIncluded.Sum(a => UserAssetValue(a, u.UserId));
+                                    <td class="adt-user">
+                                        @userTotalValue.ToString("C2")
+                                        <span class="adt-calc-note">@userTotalShares.ToString("N2") sh</span>
+                                    </td>
+                                }
+                                <td class="adt-rem @(IsOverAssignedPercent(-totalRemainingStockPct) ? "adt-over" : "")">
+                                    @($"{displayRemainingStockShares.ToString("N2")} sh / {(displayRemainingStockPct / 100m).ToString("P1")}")
+                                </td>
+                            </tr>
                         </tbody>
                     </table>
                 </div>
@@ -172,19 +266,28 @@ else
                     <table class="asset-div-table">
                         <thead>
                             <tr>
-                                <th class="adt-asset">Asset</th>
-                                <th class="adt-val">Value</th>
+                                <th class="adt-asset adt-sortable" @onclick='() => SetGroupSort(group.Kind, "name")'>
+                                    <span>Asset</span>@GroupSortIndicator(group.Kind, "name")
+                                </th>
+                                <th class="adt-val adt-sortable" @onclick='() => SetGroupSort(group.Kind, "value")'>
+                                    <span>Value</span>@GroupSortIndicator(group.Kind, "value")
+                                </th>
                                 <th class="adt-mode">Divide by</th>
-                                <th class="adt-excl">Exclude<br />from split</th>
+                                <th class="adt-excl adt-sortable" @onclick='() => SetGroupSort(group.Kind, "excluded")'>
+                                    <span>Exclude<br />from split</span>@GroupSortIndicator(group.Kind, "excluded")
+                                </th>
                                 @foreach (var u in _users)
                                 {
-                                    <th class="adt-user">@u.FullName</th>
+                                    var userSortKey = $"user:{u.UserId}";
+                                    <th class="adt-user adt-sortable" @onclick='() => SetGroupSort(group.Kind, userSortKey)'>
+                                        <span>@u.FullName</span>@GroupSortIndicator(group.Kind, userSortKey)
+                                    </th>
                                 }
                                 <th class="adt-rem">Unassigned</th>
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach (var a in group.Assets)
+                            @foreach (var a in SortedAssets(group))
                             {
                                 var assetId = a.AssetId;
                                 var excluded = a.ExcludeFromDivision;
@@ -244,6 +347,35 @@ else
                                     </td>
                                 </tr>
                             }
+                            @{
+                                var cashIncluded = group.Assets.Where(a => !a.ExcludeFromDivision).ToList();
+                                var totalCashValueAll = group.Assets.Sum(a => a.CurrentValue);
+                                var totalCashValue = cashIncluded.Sum(a => a.CurrentValue);
+                                var totalAssignedCashValue = cashIncluded.Sum(a => _users.Sum(u => UserAssetValue(a, u.UserId)));
+                                var totalRemainingCashValue = totalCashValue - totalAssignedCashValue;
+                                var totalRemainingCashPct = totalCashValue > 0m ? totalRemainingCashValue / totalCashValue * 100m : 0m;
+                            }
+                            <tr class="adt-total-row">
+                                <td class="adt-asset">Total</td>
+                                <td class="adt-val">
+                                    @totalCashValueAll.ToString("C2")
+                                    <span class="adt-calc-note">Included: @totalCashValue.ToString("C2")</span>
+                                </td>
+                                <td class="adt-mode">—</td>
+                                <td class="adt-excl">—</td>
+                                @foreach (var u in _users)
+                                {
+                                    var userTotalValue = cashIncluded.Sum(a => UserAssetValue(a, u.UserId));
+                                    var userPct = totalCashValue > 0m ? userTotalValue / totalCashValue * 100m : 0m;
+                                    <td class="adt-user">
+                                        @userTotalValue.ToString("C2")
+                                        <span class="adt-calc-note">@userPct.ToString("0.0")%</span>
+                                    </td>
+                                }
+                                <td class="adt-rem @(IsOverAssignedPercent(-totalRemainingCashPct) ? "adt-over" : "")">
+                                    @($"{(totalCashValue * DisplayRemainingPercent(totalRemainingCashPct) / 100m).ToString("C2")} / {DisplayRemainingPercent(totalRemainingCashPct).ToString("0.0")}%")
+                                </td>
+                            </tr>
                         </tbody>
                     </table>
                 </div>
@@ -367,14 +499,18 @@ else
     @* ---- Per-person breakdown by asset category ---- *@
     <FluentCard Class="asset-breakdown-card" Style="margin-top:24px;">
         <FluentLabel Typo="Typography.H5">Breakdown by category, per person</FluentLabel>
+        <div class="asset-breakdown-toggle">
+            <FluentCheckbox @bind-Value="_includeExcludedInBreakdownPies" />
+            <span>Include assets not included in split in pie chart calculations</span>
+        </div>
         @{
             var people = _users
                 .Select(u => (
                     User: u,
-                    LiquidSlices: BuildCategorySlices(u.UserId, LiquidCategoryKinds),
-                    PhysicalSlices: BuildCategorySlices(u.UserId, PhysicalCategoryKinds),
+                    RetirementSlices: BuildCategorySlices(u.UserId, RetirementPieCategoryKinds),
+                    PropertyLiquidSlices: BuildCategorySlices(u.UserId, PropertyLiquidPieCategoryKinds),
                     Total: UserTotalValue(u.UserId)))
-                .Where(p => p.LiquidSlices.Count > 0 || p.PhysicalSlices.Count > 0)
+                .Where(p => p.Total > 0m)
                 .ToList();
         }
         @if (people.Count == 0)
@@ -392,24 +528,24 @@ else
                             <span class="asset-person-name">@p.User.FullName</span>
                             <span class="asset-person-total">@p.Total.ToString("C2")</span>
                         </div>
-                        @if (p.LiquidSlices.Count > 0)
+                        @if (p.RetirementSlices.Count > 0)
                         {
-                            var liquidTotal = p.LiquidSlices.Sum(s => s.Value);
+                            var retirementTotal = p.RetirementSlices.Sum(s => s.Value);
                             <div class="asset-pie-block">
                                 <div class="asset-pie-heading">
-                                    <span class="asset-pie-title">Liquid, semi-liquid &amp; stock</span>
-                                    <span class="asset-pie-total">@liquidTotal.ToString("C0")</span>
+                                    <span class="asset-pie-title">Retirement</span>
+                                    <span class="asset-pie-total">@retirementTotal.ToString("C0")</span>
                                 </div>
                                 <div class="asset-pie-wrap">
                                     <svg class="asset-pie asset-pie-sm" viewBox="-1.05 -1.05 2.1 2.1" role="img"
-                                         aria-label="@($"{p.User.FullName} liquid assets by type")">
-                                        @foreach (var s in p.LiquidSlices)
+                                         aria-label="@($"{p.User.FullName} retirement assets by type")">
+                                        @foreach (var s in p.RetirementSlices)
                                         {
                                             <path d="@s.Path" fill="@s.Color"></path>
                                         }
                                     </svg>
                                     <div class="asset-legend">
-                                        @foreach (var s in p.LiquidSlices)
+                                        @foreach (var s in p.RetirementSlices)
                                         {
                                             <div class="asset-legend-item">
                                                 <span class="asset-swatch" style="background:@s.Color"></span>
@@ -422,24 +558,24 @@ else
                                 </div>
                             </div>
                         }
-                        @if (p.PhysicalSlices.Count > 0)
+                        @if (p.PropertyLiquidSlices.Count > 0)
                         {
-                            var physicalTotal = p.PhysicalSlices.Sum(s => s.Value);
+                            var propertyLiquidTotal = p.PropertyLiquidSlices.Sum(s => s.Value);
                             <div class="asset-pie-block">
                                 <div class="asset-pie-heading">
-                                    <span class="asset-pie-title">Physical assets</span>
-                                    <span class="asset-pie-total">@physicalTotal.ToString("C0")</span>
+                                    <span class="asset-pie-title">Real property &amp; liquid</span>
+                                    <span class="asset-pie-total">@propertyLiquidTotal.ToString("C0")</span>
                                 </div>
                                 <div class="asset-pie-wrap">
                                     <svg class="asset-pie asset-pie-sm" viewBox="-1.05 -1.05 2.1 2.1" role="img"
-                                         aria-label="@($"{p.User.FullName} physical assets by type")">
-                                        @foreach (var s in p.PhysicalSlices)
+                                         aria-label="@($"{p.User.FullName} real property and liquid assets by type")">
+                                        @foreach (var s in p.PropertyLiquidSlices)
                                         {
                                             <path d="@s.Path" fill="@s.Color"></path>
                                         }
                                     </svg>
                                     <div class="asset-legend">
-                                        @foreach (var s in p.PhysicalSlices)
+                                        @foreach (var s in p.PropertyLiquidSlices)
                                         {
                                             <div class="asset-legend-item">
                                                 <span class="asset-swatch" style="background:@s.Color"></span>
@@ -478,13 +614,39 @@ else
                                             @foreach (var row in group.Rows)
                                             {
                                                 <tr>
-                                                    <td>@row.Name</td>
-                                                    <td class="adt-num">@row.MaritalShares.ToString("N2")</td>
-                                                    <td class="adt-num">@row.Percent.ToString("0.0")%</td>
-                                                    <td class="adt-num">@row.Shares.ToString("N2")</td>
-                                                    <td class="adt-num">@row.Amount.ToString("C2")</td>
+                                                    <td>
+                                                        @row.Name
+                                                        @if (row.Asset.ExcludeFromDivision)
+                                                        {
+                                                            <span class="asset-flag-not-included"> †</span>
+                                                        }
+                                                        @if (row.Asset.ExcludeFromDivision && row.Amount > 0m)
+                                                        {
+                                                            <span class="asset-flag-assigned"> ‡</span>
+                                                        }
+                                                    </td>
+                                                    @if (row.Asset.ExcludeFromDivision)
+                                                    {
+                                                        <td class="adt-num asset-excluded-assigned" colspan="4">Assigned to @AssignedToName(row.Asset)</td>
+                                                    }
+                                                    else
+                                                    {
+                                                        <td class="adt-num">@row.MaritalShares.ToString("N2")</td>
+                                                        <td class="adt-num">@row.Percent.ToString("0.0")%</td>
+                                                        <td class="adt-num">@row.Shares.ToString("N2")</td>
+                                                        <td class="adt-num">@row.Amount.ToString("C2")</td>
+                                                    }
                                                 </tr>
                                             }
+                                            <tr class="asset-detail-total">
+                                                <td>Total</td>
+                                                <td class="adt-num">@group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.MaritalShares).ToString("N2")</td>
+                                                <td class="adt-num">@((group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.AssetValue) > 0m
+                                                    ? group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.Amount) / group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.AssetValue)
+                                                    : 0m).ToString("P1"))</td>
+                                                <td class="adt-num">@group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.Shares).ToString("N2")</td>
+                                                <td class="adt-num">@group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.Amount).ToString("C2")</td>
+                                            </tr>
                                         </tbody>
                                     </table>
                                 </div>
@@ -506,12 +668,37 @@ else
                                             @foreach (var row in group.Rows)
                                             {
                                                 <tr>
-                                                    <td>@row.Name</td>
-                                                    <td class="adt-num">@row.AssetValue.ToString("C2")</td>
-                                                    <td class="adt-num">@row.Percent.ToString("0.0")%</td>
-                                                    <td class="adt-num">@row.Amount.ToString("C2")</td>
+                                                    <td>
+                                                        @row.Name
+                                                        @if (row.Asset.ExcludeFromDivision)
+                                                        {
+                                                            <span class="asset-flag-not-included"> †</span>
+                                                        }
+                                                        @if (row.Asset.ExcludeFromDivision && row.Amount > 0m)
+                                                        {
+                                                            <span class="asset-flag-assigned"> ‡</span>
+                                                        }
+                                                    </td>
+                                                    @if (row.Asset.ExcludeFromDivision)
+                                                    {
+                                                        <td class="adt-num asset-excluded-assigned" colspan="3">Assigned to @AssignedToName(row.Asset)</td>
+                                                    }
+                                                    else
+                                                    {
+                                                        <td class="adt-num">@row.AssetValue.ToString("C2")</td>
+                                                        <td class="adt-num">@row.Percent.ToString("0.0")%</td>
+                                                        <td class="adt-num">@row.Amount.ToString("C2")</td>
+                                                    }
                                                 </tr>
                                             }
+                                            <tr class="asset-detail-total">
+                                                <td>Total</td>
+                                                <td class="adt-num">@group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.AssetValue).ToString("C2")</td>
+                                                <td class="adt-num">@((group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.AssetValue) > 0m
+                                                    ? group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.Amount) / group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.AssetValue)
+                                                    : 0m).ToString("P1"))</td>
+                                                <td class="adt-num">@group.Rows.Where(r => !r.Asset.ExcludeFromDivision).Sum(r => r.Amount).ToString("C2")</td>
+                                            </tr>
                                         </tbody>
                                     </table>
                                 </div>
@@ -540,10 +727,17 @@ else
     private readonly Dictionary<(int AssetId, int UserId), decimal> _shares = new();
     private readonly Dictionary<int, CashDivisionMode> _cashModes = new();
     private readonly Dictionary<int, StockDivisionMode> _stockModes = new();
+    private readonly Dictionary<AssetDivisionGroupKind, string> _groupSortKey = new();
+    private readonly Dictionary<AssetDivisionGroupKind, bool> _groupSortDesc = new();
 
     private IJSObjectReference? _pdfModule;
     private decimal? _stockSharePrice;
     private DateTime? _stockSharePriceAsOf = DateTime.Today;
+    private bool _showHypoDialog;
+    private int _hypoStep = 1;
+    private bool _includeExcludedInBreakdownPies = true;
+    private readonly Dictionary<AssetDivisionGroupKind, bool> _hypoSplitKinds = new();
+    private string _hypoCompensationKey = string.Empty;
 
     private enum CashDivisionMode { Percent, Amount }
     private enum StockDivisionMode { Percent, Shares }
@@ -618,6 +812,97 @@ else
             .ThenBy(a => a.Name)
             .ToList();
 
+    private IReadOnlyList<Asset> SortedAssets(AssetDivisionGroup group)
+    {
+        if (!_groupSortKey.TryGetValue(group.Kind, out var key))
+        {
+            return group.Assets;
+        }
+
+        var desc = _groupSortDesc.GetValueOrDefault(group.Kind);
+        var assets = group.Assets.AsEnumerable();
+        if (key.StartsWith("user:", StringComparison.Ordinal)
+            && int.TryParse(key.AsSpan("user:".Length), out var userId))
+        {
+            return (desc
+                ? assets.OrderByDescending(a => UserAssetValue(a, userId))
+                : assets.OrderBy(a => UserAssetValue(a, userId)))
+                .ThenBy(a => a.AssetTypeName)
+                .ThenBy(a => a.Name)
+                .ToList();
+        }
+
+        return key switch
+        {
+            "value" => (desc
+                ? assets.OrderByDescending(a => a.CurrentValue)
+                : assets.OrderBy(a => a.CurrentValue))
+                .ThenBy(a => a.AssetTypeName)
+                .ThenBy(a => a.Name)
+                .ToList(),
+
+            "shares" when group.Kind == AssetDivisionGroupKind.Stock => (desc
+                ? assets.OrderByDescending(a => a.DivisibleShareQuantity)
+                : assets.OrderBy(a => a.DivisibleShareQuantity))
+                .ThenBy(a => a.AssetTypeName)
+                .ThenBy(a => a.Name)
+                .ToList(),
+
+            "excluded" => (desc
+                ? assets.OrderByDescending(a => a.ExcludeFromDivision)
+                : assets.OrderBy(a => a.ExcludeFromDivision))
+                .ThenBy(a => a.AssetTypeName)
+                .ThenBy(a => a.Name)
+                .ToList(),
+
+            _ => (desc
+                ? assets.OrderByDescending(a => a.AssetTypeName).ThenByDescending(a => a.Name)
+                : assets.OrderBy(a => a.AssetTypeName).ThenBy(a => a.Name))
+                .ToList()
+        };
+    }
+
+    private void SetGroupSort(AssetDivisionGroupKind kind, string key)
+    {
+        if (key.StartsWith("user:", StringComparison.Ordinal)
+            && int.TryParse(key.AsSpan("user:".Length), out var userId))
+        {
+            SetGroupSortUser(kind, key);
+            return;
+        }
+
+        if (_groupSortKey.TryGetValue(kind, out var current) && current == key)
+        {
+            _groupSortDesc[kind] = !_groupSortDesc.GetValueOrDefault(kind);
+            return;
+        }
+
+        _groupSortKey[kind] = key;
+        _groupSortDesc[kind] = key is "value" or "shares";
+    }
+
+    private void SetGroupSortUser(AssetDivisionGroupKind kind, string key)
+    {
+        if (_groupSortKey.TryGetValue(kind, out var current) && current == key)
+        {
+            _groupSortDesc[kind] = !_groupSortDesc.GetValueOrDefault(kind);
+            return;
+        }
+
+        _groupSortKey[kind] = key;
+        _groupSortDesc[kind] = true;
+    }
+
+    private string GroupSortIndicator(AssetDivisionGroupKind kind, string key)
+    {
+        if (!_groupSortKey.TryGetValue(kind, out var current) || current != key)
+        {
+            return string.Empty;
+        }
+
+        return _groupSortDesc.GetValueOrDefault(kind) ? " ▼" : " ▲";
+    }
+
     private static AssetDivisionGroupKind GroupKindFor(Asset asset) =>
         asset.IsShareBased ? AssetDivisionGroupKind.Stock :
         asset.LiquidityKind == AssetLiquidityKind.SemiLiquid ? AssetDivisionGroupKind.SemiLiquid :
@@ -633,6 +918,16 @@ else
         AssetDivisionGroupKind.HouseholdGoods => "Household Goods",
         _ => "Liquid"
     };
+
+    private static bool IsHsaAsset(Asset asset) =>
+        (asset.AssetTypeName?.Contains("HSA", StringComparison.OrdinalIgnoreCase) ?? false)
+        || asset.Name.Contains("HSA", StringComparison.OrdinalIgnoreCase);
+
+    private IEnumerable<AssetDivisionGroupKind> HypotheticalKinds() =>
+        DivisionGroups().Select(g => g.Kind).Distinct();
+
+    private List<AssetDivisionGroupKind> UnsplitHypotheticalKinds() =>
+        HypotheticalKinds().Where(k => !_hypoSplitKinds.GetValueOrDefault(k)).ToList();
 
     private string StockGroupTitle(string label)
     {
@@ -1031,7 +1326,8 @@ else
             personShares,
             amount,
             unvestedRows.Any(row => row.Excluded),
-            true);
+            true,
+            unvestedRows.Select(row => row.AssignedToUserName).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)));
 
         return rows
             .Where(row => !row.IsUnvestedStock)
@@ -1059,6 +1355,16 @@ else
     private string NameFor(int userId) =>
         _users.FirstOrDefault(u => u.UserId == userId)?.FullName ?? "Unknown";
 
+    private string AssignedToName(Asset asset)
+    {
+        var assigned = _users
+            .Select(u => (u.FullName, Amount: UserAssetValue(asset, u.UserId)))
+            .OrderByDescending(x => x.Amount)
+            .FirstOrDefault();
+
+        return assigned.Amount > 0m ? assigned.FullName : "Unassigned";
+    }
+
     private record Slice(string Label, string Color, decimal Percent, decimal Value, string Path);
 
     private List<Slice> BuildSlices()
@@ -1078,6 +1384,18 @@ else
         AssetDivisionGroupKind.Stock
     };
 
+    private static readonly AssetDivisionGroupKind[] RetirementPieCategoryKinds =
+    {
+        AssetDivisionGroupKind.SemiLiquid,
+        AssetDivisionGroupKind.Stock
+    };
+
+    private static readonly AssetDivisionGroupKind[] PropertyLiquidPieCategoryKinds =
+    {
+        AssetDivisionGroupKind.RealProperty,
+        AssetDivisionGroupKind.Liquid
+    };
+
     private static readonly AssetDivisionGroupKind[] PhysicalCategoryKinds =
     {
         AssetDivisionGroupKind.RealProperty,
@@ -1092,8 +1410,10 @@ else
     private List<Slice> BuildCategorySlices(int userId, IReadOnlyCollection<AssetDivisionGroupKind>? kinds)
     {
         var byCategory = _assets
-            .Select(a => (Kind: GroupKindFor(a), Value: UserAssetValue(a, userId)))
-            .Where(x => x.Value > 0m && (kinds is null || kinds.Contains(x.Kind)))
+            .Select(a => (Asset: a, Kind: GroupKindFor(a), Value: UserAssetValue(a, userId)))
+            .Where(x => x.Value > 0m
+                && (_includeExcludedInBreakdownPies || !x.Asset.ExcludeFromDivision)
+                && (kinds is null || kinds.Contains(x.Kind)))
             .GroupBy(x => x.Kind)
             .Select(g => (Label: GroupLabelFor(g.Key), Color: CategoryColor(g.Key), Value: g.Sum(x => x.Value)))
             .OrderByDescending(x => x.Value)
@@ -1136,91 +1456,338 @@ else
         return $"M 0 0 L {x1} {y1} A 1 1 0 {largeArc} 1 {x2} {y2} Z";
     }
 
-    private AssetDivisionPdfModel BuildPdfModel()
+    private AssetDivisionPdfModel BuildPdfModel(
+        bool hypotheticalEvenSplit = false,
+        IReadOnlySet<AssetDivisionGroupKind>? hypotheticalSplitKinds = null,
+        AssetDivisionGroupKind? hypotheticalCompensationKind = null,
+        bool excludeExcludedFromBreakdownSummaries = false)
     {
-        var grand = GrandDivision();
+        var userCount = Math.Max(_users.Count, 1);
+        var evenPct = 100m / userCount;
+        var splitKinds = hypotheticalSplitKinds is null
+            ? (hypotheticalEvenSplit
+                ? HypotheticalKinds().ToHashSet()
+                : new HashSet<AssetDivisionGroupKind>())
+            : hypotheticalSplitKinds.ToHashSet();
+        var useHypothetical = splitKinds.Count > 0;
+        var canCompensate = useHypothetical && hypotheticalCompensationKind is not null && _users.Count == 2;
+        var firstUserId = _users.Count > 0 ? _users[0].UserId : 0;
+        var secondUserId = _users.Count > 1 ? _users[1].UserId : 0;
 
-        var userRows = _users
-            .Select(u => (u, Shared: UserDivisionValue(u.UserId), Outright: UserOutrightValue(u.UserId)))
-            .Where(x => x.Shared > 0m || x.Outright > 0m)
-            .Select(x => new AssetDivisionPdfUserRow(
-                x.u.FullName, ColorFor(x.u.UserId), x.Shared,
-                grand > 0m ? x.Shared / grand : 0m,
-                x.Outright, x.Shared + x.Outright))
+        bool isSplitAsset(Asset asset) =>
+            useHypothetical
+            && !asset.ExcludeFromDivision
+            && splitKinds.Contains(GroupKindFor(asset));
+
+        bool isCompAsset(Asset asset) =>
+            canCompensate
+            && !asset.ExcludeFromDivision
+            && GroupKindFor(asset) == hypotheticalCompensationKind
+            && !isSplitAsset(asset);
+
+        decimal compensationRatioFirstUser = 0.5m;
+        if (canCompensate)
+        {
+            var compensationAssets = _assets.Where(isCompAsset).ToList();
+            var compensationTotal = compensationAssets.Sum(a => a.CurrentValue);
+            if (compensationTotal > 0m)
+            {
+                decimal nonCompFirst = 0m;
+                decimal nonCompSecond = 0m;
+                foreach (var a in _assets.Where(a => !a.ExcludeFromDivision && !isCompAsset(a)))
+                {
+                    if (isSplitAsset(a))
+                    {
+                        var splitValue = a.CurrentValue / userCount;
+                        nonCompFirst += splitValue;
+                        nonCompSecond += splitValue;
+                    }
+                    else
+                    {
+                        nonCompFirst += UserAssetValue(a, firstUserId);
+                        nonCompSecond += UserAssetValue(a, secondUserId);
+                    }
+                }
+
+                var targetPerUser = (nonCompFirst + nonCompSecond + compensationTotal) / 2m;
+                var desiredFirstComp = Math.Clamp(targetPerUser - nonCompFirst, 0m, compensationTotal);
+                compensationRatioFirstUser = compensationTotal > 0m ? desiredFirstComp / compensationTotal : 0.5m;
+            }
+        }
+
+        decimal effectivePercent(Asset asset, int userId) =>
+            isCompAsset(asset) && _users.Count == 2
+                ? (userId == firstUserId ? compensationRatioFirstUser * 100m :
+                    userId == secondUserId ? (1m - compensationRatioFirstUser) * 100m : 0m)
+                : isSplitAsset(asset)
+                    ? evenPct
+                    : PercentOf(asset.AssetId, userId);
+
+        decimal effectiveShares(Asset asset, int userId) =>
+            !asset.IsShareBased
+                ? 0m
+                : isCompAsset(asset) && _users.Count == 2
+                    ? (userId == firstUserId ? asset.DivisibleShareQuantity * compensationRatioFirstUser :
+                        userId == secondUserId ? asset.DivisibleShareQuantity * (1m - compensationRatioFirstUser) : 0m)
+                    : isSplitAsset(asset)
+                        ? asset.DivisibleShareQuantity / userCount
+                        : ShareQuantityOf(asset, userId);
+
+        decimal effectiveAmount(Asset asset, int userId) =>
+            isCompAsset(asset) && _users.Count == 2
+                ? (userId == firstUserId ? asset.CurrentValue * compensationRatioFirstUser :
+                    userId == secondUserId ? asset.CurrentValue * (1m - compensationRatioFirstUser) : 0m)
+                : isSplitAsset(asset)
+                    ? (asset.IsShareBased
+                        ? effectiveShares(asset, userId) * Math.Max(asset.SharePrice ?? 0m, 0m)
+                        : asset.CurrentValue / userCount)
+                    : UserAssetValue(asset, userId);
+
+        List<Slice> buildCategorySlicesForPdf(int userId, IReadOnlyCollection<AssetDivisionGroupKind>? kinds)
+        {
+            var byCategoryTotals = new Dictionary<AssetDivisionGroupKind, decimal>();
+            foreach (var a in _assets)
+            {
+                if (excludeExcludedFromBreakdownSummaries && a.ExcludeFromDivision)
+                {
+                    continue;
+                }
+
+                var kind = GroupKindFor(a);
+                if (kinds is not null && !kinds.Contains(kind))
+                {
+                    continue;
+                }
+
+                var value = effectiveAmount(a, userId);
+                if (value <= 0m)
+                {
+                    continue;
+                }
+
+                byCategoryTotals[kind] = byCategoryTotals.GetValueOrDefault(kind) + value;
+            }
+
+            var byCategory = byCategoryTotals
+                .Select(kvp => (Label: GroupLabelFor(kvp.Key), Color: CategoryColor(kvp.Key), Value: kvp.Value))
+                .OrderByDescending(x => x.Value)
+                .ToList();
+
+            return BuildPie(byCategory);
+        }
+
+        var grand = 0m;
+        foreach (var u in _users)
+        {
+            grand += _assets.Where(a => !a.ExcludeFromDivision).Sum(a => effectiveAmount(a, u.UserId));
+        }
+
+        var userRows = new List<AssetDivisionPdfUserRow>();
+        foreach (var u in _users)
+        {
+            var shared = _assets.Where(a => !a.ExcludeFromDivision).Sum(a => effectiveAmount(a, u.UserId));
+            var outright = UserOutrightValue(u.UserId);
+            if (shared <= 0m && outright <= 0m)
+            {
+                continue;
+            }
+
+            userRows.Add(new AssetDivisionPdfUserRow(
+                u.FullName,
+                ColorFor(u.UserId),
+                shared,
+                grand > 0m ? shared / grand : 0m,
+                outright,
+                shared + outright));
+        }
+
+        var divisionPieData = _users
+            .Select(u => (Label: NameFor(u.UserId), Color: ColorFor(u.UserId), Value: _assets.Where(a => !a.ExcludeFromDivision).Sum(a => effectiveAmount(a, u.UserId))))
+            .Where(x => x.Value > 0m)
             .ToList();
 
-        var divisionSlices = BuildSlices()
+        var divisionSlices = BuildPie(divisionPieData)
             .Select(s => new AssetDivisionPdfSlice(s.Label, s.Color, s.Percent, s.Value, s.Path))
             .ToList();
 
         var estimatedDivorceDate = BuildEstimatedDivorceDateText();
         var stockValuation = BuildStockValuationText();
 
-        var breakdowns = _users
-            .Select(u => (
-                u,
-                LiquidSlices: BuildCategorySlices(u.UserId, LiquidCategoryKinds),
-                PhysicalSlices: BuildCategorySlices(u.UserId, PhysicalCategoryKinds),
-                Total: UserTotalValue(u.UserId)))
-            .Where(x => x.LiquidSlices.Count > 0 || x.PhysicalSlices.Count > 0)
-            .Select(x =>
+        List<AssetDivisionPdfCategoryColumn> buildCategoryColumnsForPdf()
+        {
+            var columns = new List<AssetDivisionPdfCategoryColumn>();
+
+            void addColumn(
+                string label,
+                string? subLabel,
+                Func<Asset, bool> predicate,
+                IReadOnlyList<(string Label, Func<Asset, bool> Filter)>? subBuckets = null)
             {
-                var assignedAssets = _assets
-                    .Select(a => (a, Kind: GroupKindFor(a), Pct: PercentOf(a.AssetId, x.u.UserId), Shares: ShareQuantityOf(a, x.u.UserId), Amount: UserAssetValue(a, x.u.UserId)))
-                    .Where(y => y.Amount > 0m)
-                    .ToList();
-                var assetGroups = DivisionGroups()
-                    .Select(g => new AssetDivisionPdfAssetGroup(
-                        g.Label,
-                        g.Kind == AssetDivisionGroupKind.Stock,
-                        assignedAssets
-                            .Where(y => y.Kind == g.Kind && !y.a.IsShareBased)
-                            .Select(y => new AssetDivisionPdfCashAssetRow(y.a.Name, y.a.CurrentValue, y.Pct, y.Amount, y.a.ExcludeFromDivision))
-                            .ToList(),
-                        GroupUnvestedStockPdfRows(assignedAssets
-                            .Where(y => y.Kind == g.Kind && y.a.IsShareBased)
-                            .Select(y => new AssetDivisionPdfStockAssetRow(
-                                y.a.Name,
-                                Math.Max(y.a.SharePrice ?? 0m, 0m),
-                                y.a.SharePriceAsOf,
-                                y.a.DivisibleShareQuantity,
-                                y.Pct,
-                                y.Shares,
-                                y.Amount,
-                                y.a.ExcludeFromDivision,
-                                y.a.IsUnvestedStock))
-                            .ToList())))
-                    .Where(g => g.CashAssets.Count > 0 || g.StockAssets.Count > 0)
+                var assets = _assets.Where(a => !a.ExcludeFromDivision && predicate(a)).ToList();
+                if (assets.Count == 0)
+                {
+                    columns.Add(new AssetDivisionPdfCategoryColumn(label, subLabel, 0m, 0m, new List<AssetDivisionPdfCategoryUserPortion>(), new List<AssetDivisionPdfCategorySubValue>()));
+                    return;
+                }
+
+                var portions = new List<AssetDivisionPdfCategoryUserPortion>();
+                foreach (var u in _users)
+                {
+                    var value = assets.Sum(a => effectiveAmount(a, u.UserId));
+                    portions.Add(new AssetDivisionPdfCategoryUserPortion(u.FullName, ColorFor(u.UserId), value));
+                }
+
+                var total = portions.Sum(p => p.Value);
+
+                var subValues = new List<AssetDivisionPdfCategorySubValue>();
+                if (subBuckets is not null)
+                {
+                    foreach (var (subLabelName, subFilter) in subBuckets)
+                    {
+                        var subTotal = assets.Where(subFilter).Sum(a => _users.Sum(u => effectiveAmount(a, u.UserId)));
+                        if (subTotal > 0m)
+                        {
+                            subValues.Add(new AssetDivisionPdfCategorySubValue(subLabelName, subTotal));
+                        }
+                    }
+                }
+
+                columns.Add(new AssetDivisionPdfCategoryColumn(
+                    label,
+                    subLabel,
+                    total,
+                    total / 2m,
+                    portions,
+                    subValues));
+            }
+
+            addColumn(
+                "Liquid",
+                "Cash",
+                a => GroupKindFor(a) == AssetDivisionGroupKind.Liquid && !IsHsaAsset(a));
+
+            addColumn(
+                "Liquid",
+                "HSA",
+                a => GroupKindFor(a) == AssetDivisionGroupKind.Liquid && IsHsaAsset(a));
+
+            addColumn(
+                "Semi-liquid",
+                "401k",
+                a => GroupKindFor(a) == AssetDivisionGroupKind.SemiLiquid);
+
+            addColumn(
+                "Stock",
+                "Value ($)",
+                a => GroupKindFor(a) == AssetDivisionGroupKind.Stock);
+
+            // Physical assets excludes household goods per report requirement.
+            addColumn(
+                "Physical Assets",
+                "Excludes household goods",
+                a => GroupKindFor(a) == AssetDivisionGroupKind.RealProperty);
+
+            return columns;
+        }
+
+        var categoryColumns = buildCategoryColumnsForPdf();
+
+        var breakdowns = new List<AssetDivisionPdfPersonBreakdown>();
+        foreach (var x in _users.Select(u => new
+            {
+                User = u,
+                LiquidSlices = buildCategorySlicesForPdf(u.UserId, LiquidCategoryKinds),
+                PhysicalSlices = buildCategorySlicesForPdf(u.UserId, PhysicalCategoryKinds),
+                Total = (excludeExcludedFromBreakdownSummaries
+                    ? _assets.Where(a => !a.ExcludeFromDivision)
+                    : _assets).Sum(a => effectiveAmount(a, u.UserId))
+            }))
+        {
+            var assignedAssets = _assets
+                .Select(a => new
+                {
+                    Asset = a,
+                    Kind = GroupKindFor(a),
+                    Percent = effectivePercent(a, x.User.UserId),
+                    Shares = effectiveShares(a, x.User.UserId),
+                    Amount = effectiveAmount(a, x.User.UserId)
+                })
+                .Where(y => !excludeExcludedFromBreakdownSummaries
+                    || !y.Asset.ExcludeFromDivision
+                    || y.Amount > 0m)
+                .ToList();
+
+            var assetGroups = new List<AssetDivisionPdfAssetGroup>();
+            foreach (var g in DivisionGroups())
+            {
+                var cashAssets = assignedAssets
+                    .Where(y => y.Kind == g.Kind && !y.Asset.IsShareBased)
+                    .Select(y => new AssetDivisionPdfCashAssetRow(
+                        y.Asset.Name,
+                        y.Asset.CurrentValue,
+                        y.Percent,
+                        y.Amount,
+                        y.Asset.ExcludeFromDivision,
+                        y.Asset.ExcludeFromDivision ? AssignedToName(y.Asset) : null))
                     .ToList();
 
-                return new AssetDivisionPdfPersonBreakdown(
-                    x.u.FullName, ColorFor(x.u.UserId), x.Total,
-                    x.LiquidSlices.Select(s => new AssetDivisionPdfSlice(s.Label, s.Color, s.Percent, s.Value, s.Path)).ToList(),
-                    x.PhysicalSlices.Select(s => new AssetDivisionPdfSlice(s.Label, s.Color, s.Percent, s.Value, s.Path)).ToList(),
-                    x.LiquidSlices.Sum(s => s.Value),
-                    x.PhysicalSlices.Sum(s => s.Value),
-                    assignedAssets
-                        .Select(y => new AssetDivisionPdfPersonAssetRow(
-                            y.a.Name,
-                            y.a.AssetTypeName ?? "—",
-                            y.a.CurrentValue,
-                            y.Pct,
-                            y.Amount,
-                            y.a.ExcludeFromDivision,
-                            y.a.LiquidityLabel,
-                            y.a.IsShareBased,
-                            y.a.IsUnvestedStock ? y.a.TotalUnvestedShares : null,
-                            y.a.IsShareBased ? y.a.DivisibleShareQuantity : null,
-                            y.a.IsShareBased ? y.Shares : null))
-                        .ToList(),
-                    assetGroups);
-            })
-            .ToList();
+                var stockAssets = GroupUnvestedStockPdfRows(assignedAssets
+                    .Where(y => y.Kind == g.Kind && y.Asset.IsShareBased)
+                    .Select(y => new AssetDivisionPdfStockAssetRow(
+                        y.Asset.Name,
+                        Math.Max(y.Asset.SharePrice ?? 0m, 0m),
+                        y.Asset.SharePriceAsOf,
+                        y.Asset.DivisibleShareQuantity,
+                        y.Percent,
+                        y.Shares,
+                        y.Amount,
+                        y.Asset.ExcludeFromDivision,
+                        y.Asset.IsUnvestedStock,
+                        y.Asset.ExcludeFromDivision ? AssignedToName(y.Asset) : null))
+                    .ToList());
+
+                if (cashAssets.Count == 0 && stockAssets.Count == 0)
+                {
+                    continue;
+                }
+
+                assetGroups.Add(new AssetDivisionPdfAssetGroup(
+                    g.Label,
+                    g.Kind == AssetDivisionGroupKind.Stock,
+                    cashAssets,
+                    stockAssets));
+            }
+
+            breakdowns.Add(new AssetDivisionPdfPersonBreakdown(
+                x.User.FullName,
+                ColorFor(x.User.UserId),
+                x.Total,
+                x.LiquidSlices.Select(s => new AssetDivisionPdfSlice(s.Label, s.Color, s.Percent, s.Value, s.Path)).ToList(),
+                x.PhysicalSlices.Select(s => new AssetDivisionPdfSlice(s.Label, s.Color, s.Percent, s.Value, s.Path)).ToList(),
+                x.LiquidSlices.Sum(s => s.Value),
+                x.PhysicalSlices.Sum(s => s.Value),
+                assignedAssets
+                    .Select(y => new AssetDivisionPdfPersonAssetRow(
+                        y.Asset.Name,
+                        y.Asset.AssetTypeName ?? "—",
+                        y.Asset.CurrentValue,
+                        y.Percent,
+                        y.Amount,
+                        y.Asset.ExcludeFromDivision,
+                        y.Asset.LiquidityLabel,
+                        y.Asset.IsShareBased,
+                        y.Asset.IsUnvestedStock ? y.Asset.TotalUnvestedShares : null,
+                        y.Asset.IsShareBased ? y.Asset.DivisibleShareQuantity : null,
+                        y.Asset.IsShareBased ? y.Shares : null))
+                    .ToList(),
+                assetGroups));
+        }
 
         return new AssetDivisionPdfModel(
             TotalAssetValue(), grand, TotalOutright(),
             estimatedDivorceDate, stockValuation,
-            userRows, divisionSlices, breakdowns);
+            userRows, divisionSlices, categoryColumns, breakdowns,
+            hypotheticalEvenSplit ? "Hypothetical even split (50/50)" : null);
     }
 
     private string? BuildEstimatedDivorceDateText()
@@ -1281,6 +1848,99 @@ else
     private async Task OpenPdfAsync()
     {
         var bytes = Pdf.Generate(BuildPdfModel());
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("openFromStream", streamRef);
+    }
+
+    private async Task OpenSideBySideLandscapePdfAsync()
+    {
+        var bytes = Pdf.GenerateSideBySideLandscape(BuildPdfModel(
+            excludeExcludedFromBreakdownSummaries: true));
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("openFromStream", streamRef);
+    }
+
+    private void OpenEvenSplitPdfAsync()
+    {
+        _showHypoDialog = true;
+        _hypoStep = 1;
+        _hypoSplitKinds.Clear();
+        foreach (var kind in HypotheticalKinds())
+        {
+            _hypoSplitKinds[kind] = true;
+        }
+        _hypoCompensationKey = string.Empty;
+    }
+
+    private void CloseHypotheticalDialog()
+    {
+        _showHypoDialog = false;
+        _hypoStep = 1;
+        _hypoCompensationKey = string.Empty;
+    }
+
+    private async Task AdvanceHypotheticalDialogAsync()
+    {
+        var selectedKinds = _hypoSplitKinds.Where(kvp => kvp.Value).Select(kvp => kvp.Key).ToHashSet();
+        if (selectedKinds.Count == 0)
+        {
+            ToastService.ShowWarning("Select at least one category to split 50/50.");
+            return;
+        }
+
+        var unsplit = UnsplitHypotheticalKinds();
+        if (unsplit.Count == 0)
+        {
+            await OpenHypotheticalPdfAsync(selectedKinds, null);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_hypoCompensationKey))
+        {
+            _hypoCompensationKey = ((int)unsplit[0]).ToString(CultureInfo.InvariantCulture);
+        }
+
+        _hypoStep = 2;
+    }
+
+    private async Task GenerateHypotheticalPdfAsync()
+    {
+        var selectedKinds = _hypoSplitKinds.Where(kvp => kvp.Value).Select(kvp => kvp.Key).ToHashSet();
+        var unsplit = UnsplitHypotheticalKinds();
+        if (unsplit.Count == 0)
+        {
+            await OpenHypotheticalPdfAsync(selectedKinds, null);
+            return;
+        }
+
+        if (!int.TryParse(_hypoCompensationKey, out var rawComp)
+            || !Enum.IsDefined(typeof(AssetDivisionGroupKind), rawComp))
+        {
+            ToastService.ShowWarning("Choose a compensation category.");
+            return;
+        }
+
+        var compensationKind = (AssetDivisionGroupKind)rawComp;
+        if (!unsplit.Contains(compensationKind))
+        {
+            ToastService.ShowWarning("Compensation category must be one that is not split 50/50.");
+            return;
+        }
+
+        await OpenHypotheticalPdfAsync(selectedKinds, compensationKind);
+    }
+
+    private async Task OpenHypotheticalPdfAsync(IReadOnlySet<AssetDivisionGroupKind> splitKinds, AssetDivisionGroupKind? compensationKind)
+    {
+        _showHypoDialog = false;
+        var bytes = Pdf.Generate(BuildPdfModel(
+            hypotheticalEvenSplit: false,
+            hypotheticalSplitKinds: splitKinds,
+            hypotheticalCompensationKind: compensationKind));
         var module = await PdfModuleAsync();
         using var stream = new MemoryStream(bytes);
         using var streamRef = new DotNetStreamReference(stream);

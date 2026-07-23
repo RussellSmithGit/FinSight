@@ -1,0 +1,111 @@
+.msp-page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.msp-toolbar {
+    display: flex;
+    gap: 8px;
+}
+
+.msp-card-head {
+    margin-bottom: 0.35rem;
+}
+
+.msp-legend {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    color: var(--neutral-foreground-hint, #666);
+    font-size: 0.86rem;
+    margin-bottom: 6px;
+}
+
+.msp-swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    margin-right: 6px;
+}
+
+.msp-price-swatch { background: #3E4967; }
+.msp-ror-swatch { background: #C88A2E; }
+
+.msp-chart {
+    width: 100%;
+    height: 310px;
+    border: 1px solid var(--neutral-stroke-divider-rest, #e0e0e0);
+    border-radius: 4px;
+    background: #fff;
+}
+
+.msp-grid-line {
+    stroke: #E2E6EE;
+    stroke-width: 1;
+}
+
+.msp-price-line {
+    fill: none;
+    stroke: #3E4967;
+    stroke-width: 2.2;
+}
+
+.msp-ror-line {
+    fill: none;
+    stroke: #C88A2E;
+    stroke-width: 2;
+}
+
+.msp-price-dot { fill: #3E4967; }
+.msp-ror-dot { fill: #C88A2E; }
+
+.msp-axis-text {
+    fill: #5C6475;
+    font-size: 10px;
+    font-family: Segoe UI, Arial, sans-serif;
+}
+
+.msp-status {
+    margin-top: 0.5rem;
+    color: #2E7D32;
+    font-weight: 600;
+}
+
+.msp-annualized {
+    margin-top: 0.5rem;
+    color: var(--neutral-foreground-rest, #222);
+}
+
+.msp-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--type-ramp-base-font-size);
+}
+
+.msp-table th,
+.msp-table td {
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--neutral-stroke-divider-rest, #e0e0e0);
+}
+
+.msp-table th {
+    text-align: left;
+}
+
+.msp-table th.num,
+.msp-table td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.msp-table tbody tr:nth-child(even) {
+    background: var(--neutral-fill-stealth-hover, #f8f9fb);
+}
+
+.msp-neg {
+    color: #B3261E;
+}

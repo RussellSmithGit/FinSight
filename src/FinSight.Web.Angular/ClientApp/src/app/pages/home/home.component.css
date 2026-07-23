@@ -1,0 +1,15 @@
+.home-card {
+  max-width: 720px;
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 1.25rem;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+.home-logo {
+  width: min(340px, 100%);
+  height: auto;
+  display: block;
+  margin-bottom: 0.75rem;
+}

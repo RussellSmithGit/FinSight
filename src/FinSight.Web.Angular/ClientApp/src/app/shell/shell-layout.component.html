@@ -1,0 +1,55 @@
+<div class="finsight-shell">
+  <header class="finsight-header">
+    <img class="finsight-logo" src="/images/FSIcon.png" alt="FinSight">
+    <span class="finsight-brand">FinSight</span>
+    <span class="finsight-brand-sub">Analytics &amp; Forecasting</span>
+
+    <form method="post" action="/auth/logout" class="signout-form">
+      <button type="submit" class="signout-btn">Sign out</button>
+    </form>
+  </header>
+
+  <div class="finsight-body">
+    <aside class="finsight-nav">
+      <nav>
+        <a routerLink="/home" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Dashboard</a>
+
+        <div class="group">
+          <div class="group-title">Bookkeeping</div>
+          <a routerLink="/import" routerLinkActive="active">Import</a>
+          <a routerLink="/transactions" routerLinkActive="active">Transactions</a>
+          <a routerLink="/categories" routerLinkActive="active">Categories</a>
+          <a routerLink="/links" routerLinkActive="active">Payment Links</a>
+        </div>
+
+        <div class="group">
+          <div class="group-title">Assets</div>
+          <a routerLink="/assets" routerLinkActive="active">Overview</a>
+          <a routerLink="/assets/division" routerLinkActive="active">Asset Division</a>
+          <a routerLink="/assets/division-whatif" routerLinkActive="active">Asset Division What-If</a>
+          <a routerLink="/assets/growth" routerLinkActive="active">Asset Growth</a>
+          <a routerLink="/assets/msft-prices" routerLinkActive="active">Microsoft Stock Prices</a>
+        </div>
+
+        <div class="group">
+          <div class="group-title">Reports</div>
+          <a routerLink="/reports" routerLinkActive="active">Overview</a>
+          <a routerLink="/reports/annual" routerLinkActive="active">Annual Estimate</a>
+          <a routerLink="/reports/spousal" routerLinkActive="active">Spousal Support</a>
+          <a routerLink="/reports/401k" routerLinkActive="active">Retirement What-If</a>
+        </div>
+
+        <div class="group">
+          <div class="group-title">Account &amp; Admin</div>
+          <a routerLink="/profile" routerLinkActive="active">Profile</a>
+          <a routerLink="/admin/security" routerLinkActive="active">Security Admin</a>
+          <a routerLink="/admin/users" routerLinkActive="active">User Admin</a>
+        </div>
+      </nav>
+    </aside>
+
+    <main class="finsight-content">
+      <router-outlet></router-outlet>
+    </main>
+  </div>
+</div>

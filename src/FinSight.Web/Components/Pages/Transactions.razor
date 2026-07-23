@@ -79,6 +79,47 @@ else
                                   ? (Icon)new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ChevronUp()
                                   : new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Filter())" />
             </div>
+            <div class="tx-bulk-row">
+                <span class="tx-bulk-count">@_selectedTransactionIds.Count selected</span>
+                <FluentButton Appearance="Appearance.Stealth" OnClick="SelectCurrentPage"
+                              Disabled="@(_currentPageItems.Count == 0)">Select page</FluentButton>
+                <FluentButton Appearance="Appearance.Stealth" OnClick="ClearSelection"
+                              Disabled="@(_selectedTransactionIds.Count == 0)">Clear selection</FluentButton>
+
+                <FluentSelect TOption="string" Label="Type" @bind-Value="_bulkTypeKey" Width="180px">
+                    <FluentOption Value="">Select type</FluentOption>
+                    @foreach (var pk in PurchaseKinds)
+                    {
+                        <FluentOption Value="@(((byte)pk).ToString())">@PurchaseKindLabel(pk)</FluentOption>
+                    }
+                </FluentSelect>
+
+                <FluentSelect TOption="string" Label="For" @bind-Value="_bulkForKey" Width="220px" Height="320px">
+                    <FluentOption Value="">Select For</FluentOption>
+                    <FluentOption Value="none">None</FluentOption>
+                    <FluentOption Value="all">All</FluentOption>
+                    <FluentOption Value="both">Both</FluentOption>
+                    <FluentOption Value="5050">50/50</FluentOption>
+                    @foreach (var u in _users)
+                    {
+                        <FluentOption Value="@u.UserId.ToString()">@u.FullName</FluentOption>
+                    }
+                </FluentSelect>
+
+                <FluentSelect TOption="string" Label="Assign category" @bind-Value="_bulkCategoryKey" Width="240px" Height="320px">
+                    <FluentOption Value="">Select category</FluentOption>
+                    <FluentOption Value="@UncategorizedKey">— Uncategorized —</FluentOption>
+                    @foreach (var cat in _categories)
+                    {
+                        <FluentOption Value="@cat.CategoryId.ToString()">@cat.Name</FluentOption>
+                    }
+                </FluentSelect>
+
+                <FluentButton Appearance="Appearance.Accent" OnClick="SaveBulkChangesAsync"
+                              Disabled="@(!CanSaveBulk)">Save changes</FluentButton>
+                <FluentButton Appearance="Appearance.Neutral" OnClick="SaveBulkAndClearAsync"
+                              Disabled="@(!CanSaveBulk)">Save + clear selection</FluentButton>
+            </div>
             <FluentDataGrid @ref="_grid" ItemsProvider="LoadGridAsync" TGridItem="Transaction"
                             Pagination="_pagination" ResizableColumns="true" Loading="_gridLoading"
                             Style="margin-top:0.5rem;">
@@ -86,6 +127,13 @@ else
                     <GridSplash Message="@_gridLoadingMessage" />
                 </LoadingContent>
                 <ChildContent>
+                <TemplateColumn Title="Sel" Width="56px">
+                    <div class="tx-check-cell">
+                        <input type="checkbox" class="tx-row-check"
+                               checked="@_selectedTransactionIds.Contains(context.TransactionId)"
+                               @onchange="@(e => OnRowSelectionChanged(context.TransactionId, e))" />
+                    </div>
+                </TemplateColumn>
                 <TemplateColumn Title="" Width="24px">
                     <span class="tx-cat-bar" style="background:@CategoryColor(context)"></span>
                 </TemplateColumn>
@@ -125,29 +173,39 @@ else
                 <TemplateColumn Title="For" Width="220px" Sortable="true" SortBy="_forSort">
                     @if (IsTransfer(context))
                     {
-                        <div class="tx-transfer-cell">
-                            <select class="tx-inline-select tx-transfer-select"
-                                    value="@(context.FromUserId?.ToString() ?? "")"
-                                    @onchange="@(e => CommitTransferFromAsync(context, e))"
-                                    title="From (paid by)">
-                                <option value="">From: external</option>
-                                @foreach (var u in _users)
-                                {
-                                    <option value="@u.UserId.ToString()">From: @u.FullName</option>
-                                }
-                            </select>
-                            <span class="tx-transfer-arrow">&#8594;</span>
-                            <select class="tx-inline-select tx-transfer-select"
-                                    value="@(context.ToUserId?.ToString() ?? "")"
-                                    @onchange="@(e => CommitTransferToAsync(context, e))"
-                                    title="To (received by)">
-                                <option value="">To: external</option>
-                                @foreach (var u in _users)
-                                {
-                                    <option value="@u.UserId.ToString()">To: @u.FullName</option>
-                                }
-                            </select>
-                        </div>
+                        @if (IsEditing(context.TransactionId, "for"))
+                        {
+                            <div class="tx-transfer-cell">
+                                <select class="tx-inline-select tx-transfer-select"
+                                        value="@(context.FromUserId?.ToString() ?? "")"
+                                        @onchange="@(e => CommitTransferFromAsync(context, e))"
+                                        title="From (paid by)">
+                                    <option value="">From: external</option>
+                                    @foreach (var u in _users)
+                                    {
+                                        <option value="@u.UserId.ToString()">From: @u.FullName</option>
+                                    }
+                                </select>
+                                <span class="tx-transfer-arrow">&#8594;</span>
+                                <select class="tx-inline-select tx-transfer-select"
+                                        value="@(context.ToUserId?.ToString() ?? "")"
+                                        @onchange="@(e => CommitTransferToAsync(context, e))"
+                                        title="To (received by)">
+                                    <option value="">To: external</option>
+                                    @foreach (var u in _users)
+                                    {
+                                        <option value="@u.UserId.ToString()">To: @u.FullName</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                        else
+                        {
+                            <button type="button" class="tx-inline-display"
+                                    @onclick="@(() => BeginEdit(context.TransactionId, "for"))">
+                                @TransferLabel(context)
+                            </button>
+                        }
                     }
                     else if (IsEditing(context.TransactionId, "for"))
                     {
@@ -336,6 +394,17 @@ else
     // sorting; QuickGrid reports their property names, which MapSort translates to sort columns.
     private static readonly GridSort<Transaction> _typeSort = GridSort<Transaction>.ByAscending(t => t.PurchaseKind);
     private static readonly GridSort<Transaction> _forSort = GridSort<Transaction>.ByAscending(t => t.ForKind);
+    private readonly HashSet<long> _selectedTransactionIds = new();
+    private List<Transaction> _currentPageItems = new();
+    private string _bulkTypeKey = "";
+    private string _bulkForKey = "";
+    private string _bulkCategoryKey = "";
+
+    private bool CanSaveBulk =>
+        _selectedTransactionIds.Count > 0
+        && byte.TryParse(_bulkTypeKey, out _)
+        && TryParseForValue(_bulkForKey, out _, out _)
+        && (_bulkCategoryKey == UncategorizedKey || int.TryParse(_bulkCategoryKey, out _));
 
     private void ToggleFilters() => _filtersVisible = !_filtersVisible;
 
@@ -434,6 +503,7 @@ else
 
         var count = request.Count ?? list.Count;
         var page = list.Skip(request.StartIndex).Take(count).ToList();
+        _currentPageItems = page;
         return GridItemsProviderResult.From(page, list.Count);
     }
 
@@ -636,6 +706,130 @@ else
         await ApplyFiltersAsync();
     }
 
+    private void OnRowSelectionChanged(long transactionId, ChangeEventArgs e)
+    {
+        var selected = e.Value is bool b
+            ? b
+            : bool.TryParse(e.Value?.ToString(), out var parsed) && parsed;
+        if (selected)
+        {
+            _selectedTransactionIds.Add(transactionId);
+        }
+        else
+        {
+            _selectedTransactionIds.Remove(transactionId);
+        }
+    }
+
+    private void SelectCurrentPage()
+    {
+        foreach (var tx in _currentPageItems)
+        {
+            _selectedTransactionIds.Add(tx.TransactionId);
+        }
+    }
+
+    private void ClearSelection()
+    {
+        _selectedTransactionIds.Clear();
+    }
+
+    private static bool TryParseForValue(string? value, out TransactionForKind kind, out int? forUserId)
+    {
+        kind = TransactionForKind.None;
+        forUserId = null;
+        if (value == "all")
+        {
+            kind = TransactionForKind.All;
+            return true;
+        }
+        if (value == "both")
+        {
+            kind = TransactionForKind.Both;
+            return true;
+        }
+        if (value == "5050")
+        {
+            kind = TransactionForKind.Split5050;
+            return true;
+        }
+        if (value == "none")
+        {
+            kind = TransactionForKind.None;
+            return true;
+        }
+        if (int.TryParse(value, out var uid))
+        {
+            kind = TransactionForKind.User;
+            forUserId = uid;
+            return true;
+        }
+        return false;
+    }
+
+    private async Task SaveBulkChangesAsync() => await SaveBulkInternalAsync(clearSelection: false);
+
+    private async Task SaveBulkAndClearAsync() => await SaveBulkInternalAsync(clearSelection: true);
+
+    private async Task SaveBulkInternalAsync(bool clearSelection)
+    {
+        if (_selectedTransactionIds.Count == 0)
+        {
+            ToastService.ShowWarning("Select at least one row.");
+            return;
+        }
+        if (!byte.TryParse(_bulkTypeKey, out var rawType))
+        {
+            ToastService.ShowWarning("Select a Type value.");
+            return;
+        }
+        if (!TryParseForValue(_bulkForKey, out var forKind, out var forUserId))
+        {
+            ToastService.ShowWarning("Select a For value.");
+            return;
+        }
+        if (!(_bulkCategoryKey == UncategorizedKey || int.TryParse(_bulkCategoryKey, out _)))
+        {
+            ToastService.ShowWarning("Select an Assign category value.");
+            return;
+        }
+
+        int? categoryId = _bulkCategoryKey == UncategorizedKey
+            ? null
+            : int.TryParse(_bulkCategoryKey, out var cid) ? cid : null;
+        var kind = (PurchaseKind)rawType;
+        var selected = _cached.Where(t => _selectedTransactionIds.Contains(t.TransactionId)).ToList();
+        if (selected.Count == 0)
+        {
+            ToastService.ShowWarning("No selected rows are available in the current filter.");
+            return;
+        }
+
+        foreach (var tx in selected)
+        {
+            await TransactionRepo.SetCategoryAsync(tx.TransactionId, categoryId, _userId);
+            await TransactionRepo.SetPurchaseKindAsync(tx.TransactionId, kind, _userId);
+            await TransactionRepo.SetForWhomAsync(tx.TransactionId, forKind, forUserId, _userId);
+
+            tx.CategoryId = categoryId;
+            tx.CategoryName = categoryId is int id
+                ? _categories.FirstOrDefault(c => c.CategoryId == id)?.Name
+                : null;
+            tx.PurchaseKind = kind;
+            tx.ForKind = forKind;
+            tx.ForUserId = forUserId;
+            tx.ForUserName = forUserId is null ? null : _users.FirstOrDefault(u => u.UserId == forUserId)?.FullName;
+        }
+
+        if (clearSelection)
+        {
+            _selectedTransactionIds.Clear();
+        }
+        _cacheKey = null;
+        await RefreshGridAsync("Saving bulk changes…");
+        ToastService.ShowSuccess($"Updated {selected.Count} transaction(s).");
+    }
+
     private async Task AssignCategoryAsync(Transaction tx, string? value)
     {
         int? categoryId = int.TryParse(value, out var id) ? id : null;
@@ -696,6 +890,9 @@ else
         _ => "None"
     };
 
+    private static string TransferLabel(Transaction tx) =>
+        $"From: {tx.FromUserName ?? "external"} → To: {tx.ToUserName ?? "external"}";
+
     // A transaction is a transfer when its category is typed as "Transfer". Transfers use the
     // From/To users (an expense for From, income for To) instead of the "for whom" assignment.
     private bool IsTransfer(Transaction tx)
@@ -711,6 +908,7 @@ else
 
     private async Task CommitTransferFromAsync(Transaction tx, ChangeEventArgs e)
     {
+        EndEdit();
         tx.FromUserId = int.TryParse(e.Value?.ToString(), out var uid) ? uid : null;
         tx.FromUserName = tx.FromUserId is null ? null : _users.FirstOrDefault(u => u.UserId == tx.FromUserId)?.FullName;
         await TransactionRepo.SetTransferAsync(tx.TransactionId, tx.FromUserId, tx.ToUserId, _userId);
@@ -719,6 +917,7 @@ else
 
     private async Task CommitTransferToAsync(Transaction tx, ChangeEventArgs e)
     {
+        EndEdit();
         tx.ToUserId = int.TryParse(e.Value?.ToString(), out var uid) ? uid : null;
         tx.ToUserName = tx.ToUserId is null ? null : _users.FirstOrDefault(u => u.UserId == tx.ToUserId)?.FullName;
         await TransactionRepo.SetTransferAsync(tx.TransactionId, tx.FromUserId, tx.ToUserId, _userId);

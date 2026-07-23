@@ -21,7 +21,7 @@ public sealed class AnnualEstimatePdfService
         {
             container.Page(page =>
             {
-                page.Size(PageSizes.A4);
+                page.Size(PageSizes.Letter);
                 page.Margin(24);
                 page.DefaultTextStyle(t => t.FontSize(10).FontColor("#222222"));
 
@@ -216,8 +216,7 @@ public sealed class AnnualEstimatePdfService
                     {
                         table.ColumnsDefinition(c =>
                         {
-                            c.RelativeColumn(3);
-                            c.RelativeColumn(2);
+                            c.RelativeColumn(3.2f);
                             c.RelativeColumn(1.4f);
                             c.RelativeColumn(2);
                             c.RelativeColumn(2);
@@ -227,33 +226,30 @@ public sealed class AnnualEstimatePdfService
                         table.Header(header =>
                         {
                             header.Cell().Element(HeaderBorder).Text("Category").Bold();
-                            header.Cell().Element(HeaderBorder).Text("Priority").Bold();
                             header.Cell().Element(HeaderBorder).AlignRight().Text("Txns").Bold();
                             header.Cell().Element(HeaderBorder).AlignRight().Text("Total Amount").Bold();
+                            header.Cell().Element(HeaderBorder).AlignRight().Text("My Amount").Bold();
                             header.Cell().Element(HeaderBorder).AlignRight().Text("Monthly Avg").Bold();
-                            header.Cell().Element(HeaderBorder).AlignRight().Text("Annual Avg").Bold();
                         });
 
                         var zebra = false;
                         foreach (var r in model.Categories)
                         {
                             var bg = zebra ? ZebraColor : "#FFFFFF";
-                            TextCell(table, r.Category, bg, left: true);
-                            SwatchCell(table, r.Priority, r.Color, bg);
+                            SwatchCell(table, r.Category, r.Color, bg);
                             TextCell(table, r.TxnCount.ToString(CultureInfo.CurrentCulture), bg);
                             MoneyCell(table, r.Total, bg);
+                            MoneyCell(table, r.MyAmount, bg);
                             MoneyCell(table, r.Monthly, bg);
-                            MoneyCell(table, r.Annual, bg);
                             zebra = !zebra;
                         }
 
                         table.Cell().Element(TotalBorder).Text("Total").Bold();
-                        table.Cell().Element(TotalBorder).Text("");
                         table.Cell().Element(TotalBorder).AlignRight()
                             .Text(model.Categories.Sum(r => r.TxnCount).ToString(CultureInfo.CurrentCulture)).Bold();
                         MoneyTotalCell(table, model.Categories.Sum(r => r.Total));
+                        MoneyTotalCell(table, model.Categories.Sum(r => r.MyAmount));
                         MoneyTotalCell(table, model.Categories.Sum(r => r.Monthly));
-                        MoneyTotalCell(table, model.Categories.Sum(r => r.Annual));
                     });
                 }
             });

@@ -1,0 +1,101 @@
+.finsight-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: #fbf3ee;
+  color: #3a2a20;
+}
+
+.finsight-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 1rem;
+  height: 56px;
+  border-bottom: 1px solid #32416b;
+  background: linear-gradient(90deg, #3e4967 0%, #4d5a7f 100%);
+}
+
+.finsight-logo {
+  height: 32px;
+  width: auto;
+  object-fit: contain;
+}
+
+.finsight-brand {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: #ffc5a7;
+}
+
+.finsight-brand-sub {
+  font-size: 0.8rem;
+  color: #cff19d;
+}
+
+.signout-form {
+  margin-left: auto;
+}
+
+.signout-btn {
+  border: 1px solid #ffc5a7;
+  background: transparent;
+  color: #ffc5a7;
+  border-radius: 4px;
+  padding: 0.35rem 0.7rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.finsight-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.finsight-nav {
+  width: 220px;
+  border-right: 1px solid #32416b;
+  background: #fff;
+  overflow-y: auto;
+}
+
+.finsight-nav nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.5rem;
+}
+
+.group {
+  margin-top: 0.5rem;
+}
+
+.group-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #4d5a7f;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin: 0.4rem 0 0.2rem;
+}
+
+.finsight-nav a {
+  text-decoration: none;
+  color: #2f2f2f;
+  border-radius: 4px;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.92rem;
+}
+
+.finsight-nav a.active {
+  background: #e9eefc;
+  color: #2a3a6e;
+  font-weight: 600;
+}
+
+.finsight-content {
+  flex: 1;
+  padding: 1.5rem;
+  overflow: auto;
+}

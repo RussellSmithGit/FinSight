@@ -11,6 +11,7 @@
 @inject IJSRuntime JS
 @using FinSight.Core.Models
 @using FinSight.Web.Services
+@using System.Globalization
 
 <PageTitle>Retirement What-If · FinSight</PageTitle>
 
@@ -35,114 +36,98 @@
         <div class="k-card-header">
             <FluentLabel Typo="Typography.H5">Assumptions</FluentLabel>
         </div>
-        <div class="k-inputs">
+        <div class="k-assumption-row">
             <FluentSelect TOption="AppUser" Items="_users" @bind-Value="_personIdText" @bind-Value:after="OnPersonChanged"
                           OptionValue="@(u => u.UserId.ToString())" OptionText="@(u => u.FullName)"
-                          Label="Person" Placeholder="Select a person" Style="min-width:220px;" />
-            <FluentNumberField TValue="int?" @bind-Value="_years" @bind-Value:after="Recalc"
-                               Label="I want my assets to last (years)" Placeholder="0" Min="1" Max="80" Style="width:240px;" />
-            <FluentNumberField TValue="decimal?" @bind-Value="_colaPct" @bind-Value:after="Recalc"
-                               Label="Cost-of-living increase (%/yr)" Min="0" Step="0.25m" Style="width:220px;" />
+                          Label="Person" Placeholder="Select a person" Style="min-width:240px;" />
             <FluentSelect TOption="string" Label="Expense year" Value="@_periodKey"
-                          ValueChanged="@OnPeriodChangedAsync" Width="200px" Height="320px">
+                          ValueChanged="@OnPeriodChangedAsync" Width="220px" Height="320px">
                 <FluentOption Value="ytd">Year to date (@DateTime.Today.Year)</FluentOption>
                 @foreach (var yr in YearOptions())
                 {
                     <FluentOption @key="yr" Value="@($"y:{yr}")">@yr (full year)</FluentOption>
                 }
             </FluentSelect>
+            <FluentNumberField TValue="decimal?" @bind-Value="_startingSavingsBalance" @bind-Value:after="Recalc"
+                               Label="Starting savings balance" Min="0" Step="1000m" Format="C2" Style="width:220px;" />
+            <FluentNumberField TValue="int?" @bind-Value="_years" @bind-Value:after="Recalc"
+                               Label="Assets to last (years)" Placeholder="0" Min="1" Max="80" Style="width:220px;" />
         </div>
-        <div class="k-inputs" style="margin-top:1rem;">
-            <FluentNumberField TValue="decimal?" @bind-Value="_k401Low" @bind-Value:after="Recalc"
-                               Label="401k min rate (%)" Step="0.25m" Style="width:160px;" />
-            <FluentNumberField TValue="decimal?" @bind-Value="_k401High" @bind-Value:after="Recalc"
-                               Label="401k max rate (%)" Step="0.25m" Style="width:160px;" />
-            <FluentNumberField TValue="decimal?" @bind-Value="_stockCenter" @bind-Value:after="Recalc"
-                               Label="Stock center rate (%)" Step="0.25m" Style="width:180px;" />
-            <FluentNumberField TValue="decimal?" @bind-Value="_stockSpread" @bind-Value:after="Recalc"
-                               Label="Stock ± spread (%)" Min="0" Step="0.25m" Style="width:170px;" />
-        </div>
-        <div class="k-hint">
-            Stock rates are centred on the MSFT historical average (@Pct(MsftHistoricalReturns.AverageReturnPct)) by default;
-            adjust the center or spread as you like.
-        </div>
-    </FluentCard>
 
-    @* ---------------------------------------------------------------- Person divided assets *@
-    <FluentCard>
-        <div class="k-card-header">
-            <FluentLabel Typo="Typography.H5">@(_personName is { Length: > 0 } ? $"{_personName}'s divided assets" : "Divided assets")</FluentLabel>
-        </div>
-        @if (_personIdText is null)
-        {
-            <div class="k-empty">Select a person to see their share of the 401k and stock from the Asset Division.</div>
-        }
-        else
-        {
-            <div class="k-summary">
-                <div class="k-summary-item">
-                    <span class="k-summary-label">401k</span>
-                    <FluentNumberField TValue="decimal?" @bind-Value="_k401Balance" @bind-Value:after="Recalc"
-                                       Placeholder="0.00" Style="width:200px;" />
-                    <span class="k-hint">Divided share: <strong>@Money(_k401Auto)</strong></span>
-                </div>
-                <div class="k-summary-item">
-                    <span class="k-summary-label">Microsoft stock</span>
-                    <FluentNumberField TValue="decimal?" @bind-Value="_stockBalance" @bind-Value:after="Recalc"
-                                       Placeholder="0.00" Style="width:200px;" />
-                    <span class="k-hint">Divided share: <strong>@Money(_stockAuto)</strong></span>
-                </div>
-                <div class="k-summary-item">
-                    <span class="k-summary-label">Combined</span>
-                    <span class="k-summary-total">@Money(Balance401k + BalanceStock)</span>
-                </div>
-            </div>
-        }
-    </FluentCard>
-
-    @* ---------------------------------------------------------------- Custom income (from Annual Estimate) *@
-    @if (_personIdText is not null && _incomeItems.Count > 0)
-    {
-        <FluentCard>
-            <div class="k-card-header">
-                <FluentLabel Typo="Typography.H5">Custom income</FluentLabel>
-            </div>
-            <p class="k-note">
-                Income assigned to @(_personName is { Length: > 0 } ? _personName : "this person") on the Annual Estimate.
-                Set how many years each lasts: while it runs, the account withdrawal is reduced by that amount, and
-                later-year withdrawals rise slightly so the balance still lasts @Years years.
-            </p>
-            <table class="k-table">
-                <thead>
-                    <tr>
-                        <th class="k-pick">Use</th>
-                        <th>Source</th>
-                        <th class="num">Annual amount</th>
-                        <th class="num">Length (years)</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var item in _incomeItems)
-                    {
-                        <tr @key="item.EntryId">
-                            <td class="k-pick">
-                                <FluentCheckbox @bind-Value="item.Include" @bind-Value:after="Recalc" />
-                            </td>
-                            <td>@item.Description</td>
+        <div class="k-assumption-sections">
+            <div class="k-assumption-section k-assumption-left">
+                <FluentLabel Typo="Typography.H6">Divided assets</FluentLabel>
+                <table class="k-table k-assumption-grid">
+                    <thead>
+                        <tr>
+                            <th></th>
+                            <th class="num">401k</th>
+                            <th class="num">Stock</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>Starting amount</td>
+                            <td class="num k-strong">@Money(_k401Auto)</td>
+                            <td class="num k-strong">@Money(_stockAuto)</td>
+                        </tr>
+                        <tr>
+                            <td>Annualized average</td>
+                            <td class="num">@Pct(K401CenterRate)</td>
+                            <td class="num">@Pct(StockCenterRate)</td>
+                        </tr>
+                        <tr>
+                            <td>&plusmn; spread (%)</td>
                             <td class="num">
-                                <FluentNumberField TValue="decimal?" @bind-Value="item.Amount" @bind-Value:after="Recalc"
-                                                   Placeholder="0.00" Min="0" Style="width:150px;" />
+                                <FluentNumberField TValue="decimal?" @bind-Value="_k401Spread" @bind-Value:after="Recalc"
+                                                   Min="0" Step="0.25m" Style="width:140px;" />
                             </td>
                             <td class="num">
-                                <FluentNumberField TValue="int?" @bind-Value="item.Years" @bind-Value:after="Recalc"
-                                                   Min="1" Max="@Years.ToString()" Style="width:120px;" />
+                                <FluentNumberField TValue="decimal?" @bind-Value="_stockSpread" @bind-Value:after="Recalc"
+                                                   Min="0" Step="0.25m" Style="width:140px;" />
                             </td>
                         </tr>
-                    }
-                </tbody>
-            </table>
-        </FluentCard>
-    }
+                        <tr>
+                            <td>First year to withdraw</td>
+                            <td class="num">
+                                <FluentNumberField TValue="int?" @bind-Value="_k401StartYear" @bind-Value:after="Recalc"
+                                                   Min="1" Max="@Math.Max(1, Years).ToString()" Style="width:140px;" />
+                            </td>
+                            <td class="num">
+                                <FluentNumberField TValue="int?" @bind-Value="_stockStartYear" @bind-Value:after="Recalc"
+                                                   Min="1" Max="@Math.Max(1, Years).ToString()" Style="width:140px;" />
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="k-assumption-section k-assumption-right">
+                <FluentLabel Typo="Typography.H6">Expenses</FluentLabel>
+                <div class="k-assumption-row">
+                    <FluentNumberField TValue="decimal?" @bind-Value="_baseExpenseAnnual" @bind-Value:after="OnExpenseInputsChanged"
+                                       Label="Base expense" Min="0" Step="100m" Style="width:220px;" />
+                    <FluentNumberField TValue="decimal?" @bind-Value="_firstYearExpenseExtraAnnual" @bind-Value:after="OnExpenseInputsChanged"
+                                       Label="First year expense" Min="0" Step="100m" Style="width:220px;" />
+                </div>
+                <div class="k-assumption-row">
+                    <FluentNumberField TValue="decimal?" @bind-Value="_colaPct" @bind-Value:after="Recalc"
+                                       Label="Cost-of-living increase (%/yr)" Min="0" Step="0.25m" Style="width:220px;" />
+                    <FluentNumberField TValue="decimal?" @bind-Value="_savingsApyPct" @bind-Value:after="Recalc"
+                                       Label="Savings APY (%/yr)" Step="0.25m" Style="width:220px;" />
+                </div>
+                <div class="k-expense-total">
+                    Total first-year expenses: <strong>@Money(FirstYearExpenseTotal())</strong>
+                    <br />
+                    Subsequent year (with COLA): <strong>@Money(SecondYearExpenseTotal())</strong>
+                </div>
+            </div>
+        </div>
+        <div class="k-hint">
+            Rate scenarios are centered on annualized averages from your saved 401k growth and MSFT price history;
+            adjust each ± spread to widen or narrow the 5-scenario range.
+        </div>
+    </FluentCard>
 
     @if (!IsValid)
     {
@@ -152,22 +137,80 @@
     }
     else
     {
-        @* ------------------------------------------------ Side-by-side summaries + totals *@
-        <div class="k-side">
-            <FluentCard Style="flex:1 1 340px;">
-                @RenderSummary("401k", Balance401k, RatesK401(), _k401GridIdx, "k401scn", i => _k401GridIdx = i)
-            </FluentCard>
-            <FluentCard Style="flex:1 1 340px;">
-                @RenderSummary("Microsoft stock", BalanceStock, RatesStock(), _stockGridIdx, "stockscn", i => _stockGridIdx = i)
-            </FluentCard>
-            <FluentCard Style="flex:1 1 260px;">
-                @RenderTotals()
-            </FluentCard>
-        </div>
+        @* ------------------------------------------------ Combined scenario matrix *@
+        var r401 = RatesK401();
+        var rStock = RatesStock();
+        var rowCount = Math.Min(r401.Count, rStock.Count);
+        var selected401 = Math.Clamp(_k401GridIdx, 0, Math.Max(0, rowCount - 1));
+        var selectedStock = Math.Clamp(_stockGridIdx, 0, Math.Max(0, rowCount - 1));
+        var selectedTotalWithdrawal = rowCount > 0
+            ? RetirementMath.AnnualWithdrawal(Balance401k, Years, r401[selected401].Rate, Cola, StartYear401k)
+                + RetirementMath.AnnualWithdrawal(BalanceStock, Years, rStock[selectedStock].Rate, Cola, StartYearStock)
+            : 0m;
+        <FluentCard>
+            <div class="k-card-header">
+                <FluentLabel Typo="Typography.H5">Scenario matrix</FluentLabel>
+            </div>
+            <table class="k-table k-scn-table">
+                <thead>
+                    <tr>
+                        <th rowspan="2">Scenario</th>
+                        <th class="num k-scn-401-head" colspan="5">401k</th>
+                        <th class="num k-scn-stock-head" colspan="5">Stock</th>
+                        <th class="num k-scn-total-head" rowspan="2">Total year-1 withdrawal</th>
+                    </tr>
+                    <tr>
+                        <th class="k-pick k-scn-401-head">Use</th>
+                        <th class="num k-scn-401-head">Return</th>
+                        <th class="num k-scn-401-head">Year-1 withdrawal</th>
+                        <th class="num k-scn-401-head">Withdrawal rate</th>
+                        <th class="num k-scn-401-head">Earned / (lost)</th>
+                        <th class="k-pick k-scn-stock-head">Use</th>
+                        <th class="num k-scn-stock-head">Return</th>
+                        <th class="num k-scn-stock-head">Year-1 withdrawal</th>
+                        <th class="num k-scn-stock-head">Withdrawal rate</th>
+                        <th class="num k-scn-stock-head">Earned / (lost)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (var i = 0; i < rowCount; i++)
+                    {
+                        var idx = i;
+                        var label = string.IsNullOrWhiteSpace(r401[i].Label) ? $"Scenario {i + 1}" : r401[i].Label;
+                        var w401 = RetirementMath.AnnualWithdrawal(Balance401k, Years, r401[i].Rate, Cola, StartYear401k);
+                        var e401 = RetirementMath.TotalWithdrawn(Balance401k, Years, r401[i].Rate, Cola, StartYear401k) - Balance401k;
+                        var wStock = RetirementMath.AnnualWithdrawal(BalanceStock, Years, rStock[i].Rate, Cola, StartYearStock);
+                        var eStock = RetirementMath.TotalWithdrawn(BalanceStock, Years, rStock[i].Rate, Cola, StartYearStock) - BalanceStock;
+                        var total = w401 + wStock;
+                        <tr>
+                            <td>@label</td>
+                            <td class="k-pick k-scn-401 @(i == selected401 ? "k-sel" : null)">
+                                <input type="radio" name="k401scn" checked="@(i == selected401)" @onchange="() => _k401GridIdx = idx" />
+                            </td>
+                            <td class="num k-scn-401">@Pct(r401[i].Rate)</td>
+                            <td class="num k-strong k-scn-401">@MoneyGrid(w401)</td>
+                            <td class="num k-scn-401">@Pct(Balance401k > 0m ? w401 / Balance401k * 100m : 0m)</td>
+                            <td class="num k-scn-401 @(e401 >= 0m ? "k-gain" : "k-loss")">@MoneyGrid(e401)</td>
+                            <td class="k-pick k-scn-stock @(i == selectedStock ? "k-sel" : null)">
+                                <input type="radio" name="stockscn" checked="@(i == selectedStock)" @onchange="() => _stockGridIdx = idx" />
+                            </td>
+                            <td class="num k-scn-stock">@Pct(rStock[i].Rate)</td>
+                            <td class="num k-strong k-scn-stock">@MoneyGrid(wStock)</td>
+                            <td class="num k-scn-stock">@Pct(BalanceStock > 0m ? wStock / BalanceStock * 100m : 0m)</td>
+                            <td class="num k-scn-stock @(eStock >= 0m ? "k-gain" : "k-loss")">@MoneyGrid(eStock)</td>
+                            <td class="num k-strong k-scn-total">@MoneyGrid(total)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <div class="k-expense-total" style="margin-top:.75rem;">
+                Total withdrawal (selected 401k + stock): <strong>@MoneyGrid(selectedTotalWithdrawal)</strong>
+            </div>
+        </FluentCard>
 
         @* ------------------------------------------------ Combined year-by-year grid *@
         var coverage = BuildCoverageRows();
-        var baseExpense = PersonAnnualExpense();
+        var firstYearExpense = PersonAnnualExpense();
         var firstShortfall = coverage.FirstOrDefault(r => r.Surplus < 0m);
         <FluentCard>
             <div class="k-grid-head">
@@ -176,17 +219,13 @@
                     401k: <strong>@ScenarioLabel(RatesK401()[Math.Clamp(_k401GridIdx, 0, 4)])</strong>
                     &nbsp;·&nbsp; Stock: <strong>@ScenarioLabel(RatesStock()[Math.Clamp(_stockGridIdx, 0, 4)])</strong>
                     &nbsp;<span class="k-hint">(choose a rate in the cards above)</span>
-                    @if (ActiveIncomeStreams().Count > 0)
-                    {
-                        <br />
-                        <span class="k-hint">Withdrawals reduced by @_incomeItems.Count(i => i.Include && i.Amount is > 0m && i.Years is > 0) custom income stream(s) for their length.</span>
-                    }
                     <br />
-                    @if (baseExpense > 0m)
+                    @if (firstYearExpense > 0m)
                     {
                         <span class="k-hint">
                             Expenses: @(_personName is { Length: > 0 } ? _personName : "person")'s @ExpensePeriodLabel() total
-                            (@Money(baseExpense)/yr), grown @Pct(Cola)/yr. Surplus = withdrawal + custom income − expense.
+                            (first year @Money(firstYearExpense)); recurring values grow @Pct(Cola)/yr. Surplus = withdrawal + savings draw + custom income − expense.
+                            Savings balance carries yearly surplus/deficit at @Pct(SavingsApy).
                             @if (firstShortfall is not null)
                             {
                                 <strong style="color:#C62828;"> Shortfall first appears in year @firstShortfall.Year@(firstShortfall.Age is { } a ? $" (age {a})" : "").</strong>
@@ -203,19 +242,34 @@
                     }
                 </div>
             </div>
+            <div class="k-chart-legend">
+                <span><span class="k-chart-swatch k-chart-swatch-401k"></span>401k</span>
+                <span><span class="k-chart-swatch k-chart-swatch-stock"></span>Stock</span>
+                <span><span class="k-chart-line-swatch"></span>Savings balance</span>
+            </div>
+            @if (coverage.Count > 0)
+            {
+                <div class="k-chart-wrap">
+                    @((MarkupString)BuildCombinedChartSvg(coverage))
+                </div>
+            }
+            @{
+                var ending = coverage.LastOrDefault();
+            }
             <table class="k-table k-combined">
                 <thead>
                     <tr>
                         <th rowspan="2">Year</th>
                         <th class="num k-grp" colspan="3">Starting Balance</th>
-                        <th class="num k-grp" colspan="3">Withdrawal</th>
+                        <th class="num k-grp" colspan="4">Withdrawal</th>
                         <th class="num k-grp" rowspan="2">Custom income</th>
                         <th class="num" rowspan="2">Expense</th>
                         <th class="num" rowspan="2">Surplus / (Deficit)</th>
+                        <th class="num" rowspan="2">Savings balance</th>
                     </tr>
                     <tr>
                         <th class="num k-grp">401k</th><th class="num">Stock</th><th class="num">Total</th>
-                        <th class="num k-grp">401k</th><th class="num">Stock</th><th class="num">Total</th>
+                        <th class="num k-grp">401k</th><th class="num">Stock</th><th class="num">From savings</th><th class="num">Total</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -223,18 +277,35 @@
                     {
                         <tr>
                             <td>@y.Year@(AgeSuffix(y.Year))</td>
-                            <td class="num k-grp">@Money(y.Start401k)</td>
-                            <td class="num">@Money(y.StartStock)</td>
-                            <td class="num k-strong">@Money(y.StartTotal)</td>
-                            <td class="num k-grp">@Money(y.Withdraw401k)</td>
-                            <td class="num">@Money(y.WithdrawStock)</td>
-                            <td class="num k-strong">@Money(y.WithdrawTotal)</td>
-                            <td class="num k-grp">@Money(y.Income)</td>
-                            <td class="num">@Money(y.Expense)</td>
-                            <td class="num k-strong" style="color:@(y.Surplus < 0m ? "#C62828" : "#2E7D32");">@Money(y.Surplus)</td>
+                            <td class="num k-grp">@MoneyGrid(y.Start401k)</td>
+                            <td class="num">@MoneyGrid(y.StartStock)</td>
+                            <td class="num k-strong">@MoneyGrid(y.StartTotal)</td>
+                            <td class="num k-grp">@MoneyGrid(y.Withdraw401k)</td>
+                            <td class="num">@MoneyGrid(y.WithdrawStock)</td>
+                            <td class="num">@MoneyGrid(y.SavingsWithdrawal)</td>
+                            <td class="num k-strong">@MoneyGrid(y.WithdrawTotal)</td>
+                            <td class="num k-grp">@MoneyGrid(y.Income)</td>
+                            <td class="num">@MoneyGrid(y.Expense)</td>
+                            <td class="num k-strong" style="color:@(y.Surplus < 0m ? "#C62828" : "#2E7D32");">@MoneyGrid(y.Surplus)</td>
+                            <td class="num k-strong" style="color:@(y.SavingsBalance < 0m ? "#C62828" : "#2E7D32");">@MoneyGrid(y.SavingsBalance)</td>
                         </tr>
                     }
                 </tbody>
+                @if (ending is not null)
+                {
+                    var endingGrandTotal = ending.End401k + ending.EndStock + ending.SavingsBalance;
+                    <tfoot>
+                        <tr>
+                            <td colspan="12" class="k-combined-footer">
+                                <span class="k-combined-footer-label">Ending balances:</span>
+                                <span>401k <strong>@MoneyGrid(ending.End401k)</strong></span>
+                                <span>Stock <strong>@MoneyGrid(ending.EndStock)</strong></span>
+                                <span>Savings <strong>@MoneyGrid(ending.SavingsBalance)</strong></span>
+                                <span>Grand total <strong>@MoneyGrid(endingGrandTotal)</strong></span>
+                            </td>
+                        </tr>
+                    </tfoot>
+                }
             </table>
         </FluentCard>
     }
@@ -249,11 +320,8 @@
     private readonly Dictionary<(int AssetId, int UserId), decimal> _pct = new();
     private readonly Dictionary<(int AssetId, int UserId), decimal> _shares = new();
 
-    // Persisted custom income entries (from the Annual Estimate), and the per-person editable
-    // streams derived from them for the selected person.
-    private List<EstimateCustomEntry> _customIncomeEntries = new();
-    private List<EstimateCustomEntry> _customTransferEntries = new();
-    private readonly List<IncomeItem> _incomeItems = new();
+    // Persisted custom entries from Annual Estimate (expense-only for this page model).
+    private List<EstimateCustomEntry> _customExpenseEntries = new();
 
     // Expense data (from the Annual Estimate) for the selected person and period, used to test whether
     // the withdrawal + custom income sustains the person's spending as it grows with COLA.
@@ -266,15 +334,6 @@
     private int _minYear = DateTime.Today.Year;
     private int _maxYear = DateTime.Today.Year;
 
-    private sealed class IncomeItem
-    {
-        public int EntryId { get; init; }
-        public string Description { get; init; } = string.Empty;
-        public decimal? Amount { get; set; }
-        public int? Years { get; set; }
-        public bool Include { get; set; } = true;
-    }
-
     private string? _personIdText;
     private string _personName = "";
     private DateTime? _personDob;
@@ -284,27 +343,35 @@
     private decimal? _k401Balance;
     private decimal? _stockBalance;
     private int? _years = 30;
+    private int? _k401StartYear = 1;
+    private int? _stockStartYear = 1;
 
-    private decimal? _k401Low = 4m;
-    private decimal? _k401High = 10m;
-    private decimal? _stockCenter;
+    private decimal? _k401AnnualizedCenter = 7m;
+    private decimal? _stockAnnualizedCenter = MsftHistoricalReturns.AverageReturnPct;
+    private decimal? _k401Spread = 3m;
     private decimal? _stockSpread = 10m;
     private decimal? _colaPct = 2.5m;
+    private decimal? _savingsApyPct = 3.5m;
+    private decimal? _startingSavingsBalance;
 
     private int _k401GridIdx = 2;
     private int _stockGridIdx = 2;
+    private decimal? _baseExpenseAnnual;
+    private decimal? _firstYearExpenseExtraAnnual;
 
     private decimal Balance401k => _k401Balance ?? 0m;
     private decimal BalanceStock => _stockBalance ?? 0m;
     private int Years => _years ?? 0;
+    private int StartYear401k => Math.Clamp(_k401StartYear ?? 1, 1, Math.Max(1, Years + 1));
+    private int StartYearStock => Math.Clamp(_stockStartYear ?? 1, 1, Math.Max(1, Years + 1));
     private decimal Cola => Math.Max(_colaPct ?? 0m, 0m);
+    private decimal SavingsApy => _savingsApyPct ?? 0m;
+    private decimal StartingSavingsBalance => Math.Max(_startingSavingsBalance ?? 0m, 0m);
 
     private bool IsValid => _personIdText is not null && _years is > 0 && (Balance401k > 0m || BalanceStock > 0m);
 
     protected override async Task OnInitializedAsync()
     {
-        _stockCenter = MsftHistoricalReturns.AverageReturnPct;
-
         var auth = await AuthState.GetAuthenticationStateAsync();
         var idClaim = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
         if (int.TryParse(idClaim, out var id))
@@ -321,11 +388,8 @@
                 }
             }
             var allCustom = (await CustomEntryRepo.GetByOwnerAsync(_ownerUserId)).ToList();
-            _customIncomeEntries = allCustom
-                .Where(e => e.IsIncome && !e.IsTransfer)
-                .ToList();
-            _customTransferEntries = allCustom
-                .Where(e => e.IsTransfer)
+            _customExpenseEntries = allCustom
+                .Where(e => !e.IsIncome && !e.IsTransfer)
                 .ToList();
 
             _categories = (await CategoryRepo.GetByOwnerAsync(_ownerUserId)).ToList();
@@ -333,12 +397,13 @@
             _maxYear = Math.Max(stats.MaxDate?.Year ?? DateTime.Today.Year, DateTime.Today.Year);
             _minYear = Math.Min(stats.MinDate?.Year ?? DateTime.Today.Year, _maxYear);
             await LoadExpenseMatrixAsync();
+            await LoadAnnualizedCentersAsync();
+            _startingSavingsBalance ??= AutoStartingSavingsFromAssets();
         }
     }
 
     private void OnPersonChanged()
     {
-        _incomeItems.Clear();
         if (int.TryParse(_personIdText, out var personId))
         {
             var person = _users.FirstOrDefault(u => u.UserId == personId);
@@ -349,33 +414,8 @@
             _k401Balance = _k401Auto;
             _stockBalance = _stockAuto;
 
-            // Pull income assigned specifically to this person from the Annual Estimate.
-            var defaultYears = Math.Max(1, Math.Min(5, Years > 0 ? Years : 5));
-            foreach (var e in _customIncomeEntries
-                .Where(e => e.ForKind == TransactionForKind.User && e.ForUserId == personId))
-            {
-                _incomeItems.Add(new IncomeItem
-                {
-                    EntryId = e.CustomEntryId,
-                    Description = e.Description,
-                    Amount = e.AnnualAmount,
-                    Years = defaultYears,
-                    Include = true
-                });
-            }
-
-            // Transfers received by this person (e.g. spousal support paid to them) also count as income.
-            foreach (var (description, annual) in PersonTransferIncome(personId))
-            {
-                _incomeItems.Add(new IncomeItem
-                {
-                    EntryId = 0,
-                    Description = $"{description} (transfer received)",
-                    Amount = annual,
-                    Years = defaultYears,
-                    Include = true
-                });
-            }
+            _baseExpenseAnnual = BaseExpenseAnnualFromData(personId);
+            _firstYearExpenseExtraAnnual = FirstYearExpenseExtraFromData(personId);
         }
         else
         {
@@ -383,17 +423,16 @@
             _personDob = null;
             _k401Auto = _stockAuto = 0m;
             _k401Balance = _stockBalance = null;
+            _baseExpenseAnnual = null;
+            _firstYearExpenseExtraAnnual = null;
         }
 
         StateHasChanged();
     }
 
-    // Finite income streams currently applied to the projection.
-    private IReadOnlyList<RetirementMath.IncomeStream> ActiveIncomeStreams() =>
-        _incomeItems
-            .Where(i => i.Include && i.Amount is > 0m && i.Years is > 0)
-            .Select(i => new RetirementMath.IncomeStream(i.Amount!.Value, Math.Min(i.Years!.Value, Years)))
-            .ToList();
+    // This page now models drawdown without custom-income streams.
+    private static IReadOnlyList<RetirementMath.IncomeStream> ActiveIncomeStreams() =>
+        Array.Empty<RetirementMath.IncomeStream>();
 
     // ---- Expense coverage (per-person, per-year, grown by COLA) ----
 
@@ -455,6 +494,14 @@
         return 0m;
     }
 
+    private static decimal CustomForWeight(TransactionForKind kind, int? forUserId, int personId)
+    {
+        if (kind == TransactionForKind.User && forUserId == personId) return 1m;
+        if (kind == TransactionForKind.Both || kind == TransactionForKind.All) return 1m;
+        if (kind == TransactionForKind.Split5050) return 0.5m;
+        return 0m;
+    }
+
     private bool IsTransferCategory(int? categoryId)
     {
         if (categoryId is not int cid)
@@ -471,8 +518,30 @@
     private decimal Annualize(decimal amount) =>
         _isYtd ? (_monthsElapsed > 0 ? amount / _monthsElapsed : 0m) * 12m : amount;
 
-    // The selected person's net annual expense: Expense-type transactions plus transfers FROM the
-    // person (money they pay out, e.g. rent or spousal support). Returned as a positive magnitude.
+    // The selected person's annual expense from transaction categories only (non-transfer).
+    private decimal BaseExpenseAnnualFromData(int personId)
+    {
+        decimal expense = 0m;      // signed negative
+        foreach (var cell in _cells)
+        {
+            if (IsExpenseCategory(cell.CategoryId))
+            {
+                expense += ExpenseCellWeight(cell, personId) * cell.Amount;
+            }
+        }
+
+        var annualExpense = -Annualize(expense);        // flip sign to a positive magnitude
+        return Math.Round(annualExpense, 2);
+    }
+
+    // Additional first-year expense from Annual Estimate custom expenses for this person.
+    private decimal FirstYearExpenseExtraFromData(int personId)
+    {
+        var customAnnual = _customExpenseEntries
+            .Sum(e => Math.Max(Math.Round(e.AnnualAmount * CustomForWeight(e.ForKind, e.ForUserId, personId), 2), 0m));
+        return Math.Round(customAnnual, 2);
+    }
+
     private decimal PersonAnnualExpense()
     {
         if (!int.TryParse(_personIdText, out var personId))
@@ -480,76 +549,171 @@
             return 0m;
         }
 
-        decimal expense = 0m;      // signed negative
-        decimal transferOut = 0m;  // magnitude of transfers the person pays out
-        foreach (var cell in _cells)
-        {
-            if (IsExpenseCategory(cell.CategoryId))
-            {
-                expense += ExpenseCellWeight(cell, personId) * cell.Amount;
-            }
-            else if (IsTransferCategory(cell.CategoryId) && cell.FromUserId == personId)
-            {
-                transferOut += Math.Abs(cell.Amount);
-            }
-        }
-
-        var annualExpense = -Annualize(expense);        // flip sign to a positive magnitude
-        var annualTransfer = Annualize(transferOut);
-        // Manual custom transfers the person pays out are stored as annual magnitudes already.
-        var customTransferOut = _customTransferEntries
-            .Where(e => e.FromUserId == personId)
-            .Sum(e => e.AnnualAmount);
-        return Math.Round(annualExpense + annualTransfer + customTransferOut, 2);
+        var baseExpense = Math.Max(_baseExpenseAnnual ?? BaseExpenseAnnualFromData(personId), 0m);
+        var firstYearExtra = Math.Max(_firstYearExpenseExtraAnnual ?? 0m, 0m);
+        return Math.Round(baseExpense + firstYearExtra, 2);
     }
 
-    // Income streams for the person that come from transfers TO them (money they receive), grouped by
-    // category. Each becomes an adjustable income item on the page. Returned as (description, annual).
-    private IEnumerable<(string Description, decimal Annual)> PersonTransferIncome(int personId)
-    {
-        foreach (var group in _cells
-            .Where(c => IsTransferCategory(c.CategoryId) && c.ToUserId == personId)
-            .GroupBy(c => c.CategoryId))
-        {
-            var annual = Math.Round(Annualize(group.Sum(c => Math.Abs(c.Amount))), 2);
-            if (annual > 0m)
-            {
-                yield return (group.First().CategoryName ?? "Transfer received", annual);
-            }
-        }
+    private decimal FirstYearExpenseTotal() =>
+        Math.Round(Math.Max(_baseExpenseAnnual ?? 0m, 0m) + Math.Max(_firstYearExpenseExtraAnnual ?? 0m, 0m), 2);
 
-        // Manual custom transfers directed to this person (annual magnitudes already).
-        foreach (var e in _customTransferEntries.Where(e => e.ToUserId == personId))
-        {
-            if (e.AnnualAmount > 0m)
-            {
-                yield return (e.Description, Math.Round(e.AnnualAmount, 2));
-            }
-        }
+    private decimal SecondYearExpenseTotal() =>
+        Math.Round(Math.Max(_baseExpenseAnnual ?? 0m, 0m) * (1m + Cola / 100m), 2);
+
+    private void OnExpenseInputsChanged()
+    {
+        Recalc();
     }
 
     // The combined drawdown rows enriched with the custom income received and the COLA-grown expenses,
     // so the grid (and PDF) can show whether the plan covers spending each year.
     private List<WhatIf401kCoverageRow> BuildCoverageRows()
     {
-        var combined = CombinedGrid();
+        var r401 = RatesK401();
+        var rStock = RatesStock();
+        var i401 = Math.Clamp(_k401GridIdx, 0, r401.Count - 1);
+        var iStock = Math.Clamp(_stockGridIdx, 0, rStock.Count - 1);
         var streams = ActiveIncomeStreams();
-        var baseExpense = PersonAnnualExpense();
+        var baseExpense = Math.Max(_baseExpenseAnnual ?? 0m, 0m);
         var g = (double)(Cola / 100m);
+        var savingsGrowth = (double)(SavingsApy / 100m);
+        var rate401 = r401[i401].Rate / 100m;
+        var rateStock = rStock[iStock].Rate / 100m;
+        decimal running401 = Balance401k;
+        decimal runningStock = BalanceStock;
+        decimal savingsBalance = StartingSavingsBalance;
+        var savingsBandActive = savingsBalance >= 200_000m && savingsBalance <= 250_000m;
 
-        var rows = new List<WhatIf401kCoverageRow>(combined.Count);
-        foreach (var y in combined)
+        var rows = new List<WhatIf401kCoverageRow>(Years);
+        for (var year = 1; year <= Years; year++)
         {
-            var income = streams.Where(s => y.Year <= s.Years).Sum(s => s.AnnualAmount);
-            var expense = Math.Round(baseExpense * (decimal)Math.Pow(1 + g, y.Year - 1), 2);
+            var start401 = Math.Max(running401, 0m);
+            var startStock = Math.Max(runningStock, 0m);
+            var grown401 = Math.Round(start401 + start401 * rate401, 2);
+            var grownStock = Math.Round(startStock + startStock * rateStock, 2);
+            var canWithdraw401 = year >= StartYear401k;
+            var canWithdrawStock = year >= StartYearStock;
+            var flatWithdraw401 = canWithdraw401 ? Math.Round(Math.Max(grown401 - start401, 0m), 2) : 0m;
+            var flatWithdrawStock = canWithdrawStock ? Math.Round(Math.Max(grownStock - startStock, 0m), 2) : 0m;
+            var flatTotal = flatWithdraw401 + flatWithdrawStock;
+            var cap401 = canWithdraw401 ? grown401 : 0m;
+            var capStock = canWithdrawStock ? grownStock : 0m;
+            var capTotal = cap401 + capStock;
+
+            var income = streams.Where(s => year <= s.Years).Sum(s => s.AnnualAmount);
+            var expense = Math.Round(
+                baseExpense * (decimal)Math.Pow(1 + g, year - 1)
+                + (year == 1 ? Math.Max(_firstYearExpenseExtraAnnual ?? 0m, 0m) : 0m), 2);
+            var savingsStart = Math.Round(savingsBalance * (decimal)(1 + savingsGrowth), 2);
+            if (!savingsBandActive && savingsStart >= 200_000m && savingsStart <= 250_000m)
+            {
+                savingsBandActive = true;
+            }
+
+            var savingsFloor = savingsBandActive ? 200_000m : 100_000m;
+            var requiredAccountCash = expense - income;
+
+            // Keep account balances as flat as possible, while enforcing:
+            //  - no negative surplus/deficit,
+            //  - savings <= 250k,
+            //  - savings >= 200k after entering the 200k-250k band.
+            var lowerBound = Math.Max(0m, requiredAccountCash + (savingsFloor - savingsStart));
+            var upperBound = requiredAccountCash + (250_000m - savingsStart);
+            upperBound = Math.Clamp(upperBound, 0m, capTotal);
+            decimal accountWithdrawalTarget;
+            if (lowerBound > upperBound)
+            {
+                // When constraints conflict, prioritize non-negative coverage / floor by increasing account withdrawals.
+                accountWithdrawalTarget = Math.Min(capTotal, Math.Max(lowerBound, 0m));
+            }
+            else
+            {
+                accountWithdrawalTarget = Math.Clamp(flatTotal, lowerBound, upperBound);
+            }
+            // Additional guardrail: do not draw more than expense + $5k from 401k + stock.
+            var accountExpenseCap = Math.Max(expense + 5_000m, 0m);
+            accountWithdrawalTarget = Math.Min(accountWithdrawalTarget, accountExpenseCap);
+
+            var (withdraw401, withdrawStock) = AllocateAccountWithdrawal(
+                accountWithdrawalTarget,
+                flatWithdraw401,
+                flatWithdrawStock,
+                cap401,
+                capStock);
+
+            var accountWithdrawalTotal = withdraw401 + withdrawStock;
+            var neededFromSavings = Math.Max(requiredAccountCash - accountWithdrawalTotal, 0m);
+            var maxSavingsWithdrawal = Math.Max(savingsStart - savingsFloor, 0m);
+            var savingsWithdrawal = Math.Min(neededFromSavings, maxSavingsWithdrawal);
+            if (neededFromSavings > savingsWithdrawal)
+            {
+                var remainingNeeded = neededFromSavings - savingsWithdrawal;
+                var remainingSavings = Math.Max(savingsStart - savingsWithdrawal - savingsFloor, 0m);
+                savingsWithdrawal += Math.Min(remainingNeeded, remainingSavings);
+            }
+            var surplus = accountWithdrawalTotal + income + savingsWithdrawal - expense;
+            var savingsContribution = Math.Max(accountWithdrawalTotal + income - expense, 0m);
+            savingsBalance = Math.Round(savingsStart - savingsWithdrawal + savingsContribution, 2);
             rows.Add(new WhatIf401kCoverageRow(
-                y.Year, AgeInYear(y.Year),
-                y.Start401k, y.StartStock,
-                y.Withdraw401k, y.WithdrawStock,
-                y.End401k, y.EndStock,
-                income, expense));
+                year, AgeInYear(year),
+                start401, startStock,
+                withdraw401, withdrawStock,
+                Math.Round(grown401 - withdraw401, 2), Math.Round(grownStock - withdrawStock, 2),
+                income, expense,
+                savingsWithdrawal,
+                savingsBalance));
+
+            running401 = Math.Round(grown401 - withdraw401, 2);
+            runningStock = Math.Round(grownStock - withdrawStock, 2);
         }
         return rows;
+    }
+
+    private static (decimal Withdraw401, decimal WithdrawStock) AllocateAccountWithdrawal(
+        decimal totalWithdrawal,
+        decimal preferred401,
+        decimal preferredStock,
+        decimal cap401,
+        decimal capStock)
+    {
+        var total = Math.Max(totalWithdrawal, 0m);
+        if (total <= 0m || (cap401 <= 0m && capStock <= 0m))
+        {
+            return (0m, 0m);
+        }
+
+        var preferredTotal = Math.Max(preferred401, 0m) + Math.Max(preferredStock, 0m);
+        var ratio401 = preferredTotal > 0m
+            ? Math.Max(preferred401, 0m) / preferredTotal
+            : (cap401 + capStock > 0m ? cap401 / (cap401 + capStock) : 0m);
+
+        var withdraw401 = Math.Round(total * ratio401, 2);
+        var withdrawStock = Math.Round(total - withdraw401, 2);
+
+        if (withdraw401 > cap401)
+        {
+            var overflow = withdraw401 - cap401;
+            withdraw401 = cap401;
+            withdrawStock += overflow;
+        }
+        if (withdrawStock > capStock)
+        {
+            var overflow = withdrawStock - capStock;
+            withdrawStock = capStock;
+            withdraw401 += overflow;
+        }
+
+        withdraw401 = Math.Min(withdraw401, cap401);
+        withdrawStock = Math.Min(withdrawStock, capStock);
+        return (Math.Max(withdraw401, 0m), Math.Max(withdrawStock, 0m));
+    }
+
+    private decimal AutoStartingSavingsFromAssets()
+    {
+        var amexCash = _assets.FirstOrDefault(a =>
+            string.Equals(a.AssetTypeName, "Cash", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(a.Name, "AMEX", StringComparison.OrdinalIgnoreCase));
+        return Math.Round(Math.Max(amexCash?.CurrentValue ?? 0m, 0m), 2);
     }
 
     private static bool Is401k(Asset a) => string.Equals(a.AssetTypeName, "401k", StringComparison.OrdinalIgnoreCase);
@@ -576,14 +740,115 @@
         return asset.IsShareBased && pct > 0m ? asset.DivisibleShareQuantity * pct / 100m : 0m;
     }
 
+    private decimal K401CenterRate => _k401AnnualizedCenter ?? 7m;
+    private decimal StockCenterRate => _stockAnnualizedCenter ?? MsftHistoricalReturns.AverageReturnPct;
+    private decimal K401Spread => Math.Abs(_k401Spread ?? 0m);
+    private decimal StockSpread => Math.Abs(_stockSpread ?? 0m);
+
     private IReadOnlyList<(string Label, decimal Rate)> RatesK401() =>
-        RetirementMath.EvenRates(_k401Low ?? 0m, _k401High ?? 0m);
+        RetirementMath.EvenRates(K401CenterRate - K401Spread, K401CenterRate + K401Spread);
 
     private IReadOnlyList<(string Label, decimal Rate)> RatesStock()
     {
-        var center = _stockCenter ?? 0m;
-        var spread = Math.Abs(_stockSpread ?? 0m);
-        return RetirementMath.EvenRates(center - spread, center + spread);
+        return RetirementMath.EvenRates(StockCenterRate - StockSpread, StockCenterRate + StockSpread);
+    }
+
+    private async Task LoadAnnualizedCentersAsync()
+    {
+        var k401 = await Annualized401kFromGrowthAsync();
+        if (k401 is { } k)
+        {
+            _k401AnnualizedCenter = k;
+        }
+
+        var stock = await AnnualizedStockFromPricesAsync();
+        if (stock is { } s)
+        {
+            _stockAnnualizedCenter = s;
+        }
+    }
+
+    private async Task<decimal?> Annualized401kFromGrowthAsync()
+    {
+        var assets401k = _assets.Where(Is401k).ToList();
+        if (assets401k.Count == 0)
+        {
+            return null;
+        }
+
+        var byYear = new Dictionary<int, (decimal Start, decimal Contrib, decimal Change)>();
+        foreach (var a in assets401k)
+        {
+            var entries = await AssetRepo.GetGrowthByAssetAsync(_ownerUserId, a.AssetId, CancellationToken.None);
+            foreach (var e in entries)
+            {
+                var current = byYear.TryGetValue(e.Year, out var val) ? val : (Start: 0m, Contrib: 0m, Change: 0m);
+                current.Start += e.StartingBalance;
+                current.Contrib += e.MyContribution + e.EmployerContribution;
+                current.Change += e.ChangeInValue;
+                byYear[e.Year] = current;
+            }
+        }
+
+        var rates = byYear
+            .OrderBy(kv => kv.Key)
+            .Select(kv =>
+            {
+                var baseAmount = kv.Value.Start + (kv.Value.Contrib / 2m);
+                return baseAmount > 0m ? kv.Value.Change / baseAmount : (decimal?)null;
+            })
+            .Where(r => r is not null)
+            .Select(r => r!.Value)
+            .ToList();
+
+        return GeometricAnnualizedPct(rates);
+    }
+
+    private async Task<decimal?> AnnualizedStockFromPricesAsync()
+    {
+        var prices = (await AssetRepo.GetMicrosoftStockPricesByOwnerAsync(_ownerUserId, CancellationToken.None))
+            .Where(p => p.Price > 0m)
+            .OrderBy(p => p.Year)
+            .ToList();
+        if (prices.Count < 2)
+        {
+            return null;
+        }
+
+        var rates = new List<decimal>();
+        for (var i = 1; i < prices.Count; i++)
+        {
+            var prev = prices[i - 1].Price;
+            var current = prices[i].Price;
+            if (prev <= 0m)
+            {
+                continue;
+            }
+            rates.Add((current / prev) - 1m);
+        }
+
+        return GeometricAnnualizedPct(rates);
+    }
+
+    private static decimal? GeometricAnnualizedPct(IReadOnlyList<decimal> annualRates)
+    {
+        if (annualRates.Count == 0)
+        {
+            return null;
+        }
+
+        double product = 1d;
+        foreach (var r in annualRates)
+        {
+            if (r <= -1m)
+            {
+                return null;
+            }
+            product *= (double)(1m + r);
+        }
+
+        var geo = Math.Pow(product, 1d / annualRates.Count) - 1d;
+        return Math.Round((decimal)geo * 100m, 2);
     }
 
     private void Recalc() => StateHasChanged();
@@ -596,104 +861,113 @@
         var i401 = Math.Clamp(_k401GridIdx, 0, r401.Count - 1);
         var iStock = Math.Clamp(_stockGridIdx, 0, rStock.Count - 1);
         return RetirementMath.CombinedScheduleWithIncome(
-            Balance401k, r401[i401].Rate, BalanceStock, rStock[iStock].Rate, Years, Cola, ActiveIncomeStreams());
+            Balance401k, r401[i401].Rate, BalanceStock, rStock[iStock].Rate, Years, Cola, ActiveIncomeStreams(),
+            StartYear401k, StartYearStock);
     }
 
     private static string ScenarioLabel((string Label, decimal Rate) s) =>
         string.IsNullOrWhiteSpace(s.Label) ? Pct(s.Rate) : $"{s.Label} ({Pct(s.Rate)})";
 
     private static string Money(decimal value) => value.ToString("C2");
+    private static string MoneyGrid(decimal value) => value.ToString("C0");
     private static string Pct(decimal ratePct) => (ratePct / 100m).ToString("P2");
 
-    // ---- 5-rate projection summary (no "total withdrawn" column) ----
-
-    private RenderFragment RenderSummary(
-        string title,
-        decimal balance,
-        IReadOnlyList<(string Label, decimal Rate)> rates,
-        int selectedIdx,
-        string radioGroup,
-        Action<int> onSelect) => __builder =>
+    private static string BuildCombinedChartSvg(IReadOnlyList<WhatIf401kCoverageRow> rows)
     {
-        <div class="k-card-header">
-            <FluentLabel Typo="Typography.H5">@title &mdash; @Money(balance)</FluentLabel>
-        </div>
-        @if (balance <= 0m)
-        {
-            <div class="k-empty">No @title balance for this person. Enter an amount above to project it.</div>
-        }
-        else
-        {
-            <p class="k-note">
-                Withdrawal starts at the year-1 amount and grows @Pct(Cola) each year for cost of living,
-                draining @Money(balance) to zero over @Years years. Select a rate to drive the combined grid below.
-            </p>
-            <table class="k-table">
-                <thead>
-                    <tr>
-                        <th class="k-pick">Use</th>
-                        <th>Rate scenario</th>
-                        <th class="num">Return</th>
-                        <th class="num">Year-1 withdrawal</th>
-                        <th class="num">Withdrawal rate</th>
-                        <th class="num">Earned / (lost)</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @for (var i = 0; i < rates.Count; i++)
-                    {
-                        var idx = i;
-                        var s = rates[idx];
-                        var w = RetirementMath.AnnualWithdrawal(balance, Years, s.Rate, Cola);
-                        var earned = RetirementMath.TotalWithdrawn(balance, Years, s.Rate, Cola) - balance;
-                        <tr class="@(idx == selectedIdx ? "k-sel" : null)">
-                            <td class="k-pick">
-                                <input type="radio" name="@radioGroup" checked="@(idx == selectedIdx)"
-                                       @onchange="() => onSelect(idx)" />
-                            </td>
-                            <td>@s.Label</td>
-                            <td class="num">@Pct(s.Rate)</td>
-                            <td class="num k-strong">@Money(w)</td>
-                            <td class="num">@Pct(balance > 0m ? w / balance * 100m : 0m)</td>
-                            <td class="num @(earned >= 0m ? "k-gain" : "k-loss")">@Money(earned)</td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
-        }
-    };
+        const decimal width = 860m;
+        const decimal height = 374m;
+        const decimal left = 72m;
+        const decimal right = 16m;
+        const decimal top = 12m;
+        const decimal bottom = 36m;
+        var plotWidth = width - left - right;
+        var plotHeight = height - top - bottom;
 
-    // ---- Totals card: per-scenario combined annual withdrawal across both buckets ----
+        var maxVal = rows.Max(x => Math.Max(x.EndTotal, Math.Max(x.SavingsBalance, 0m)));
+        var minVal = 0m;
+        if (maxVal <= minVal)
+        {
+            maxVal = minVal + 1m;
+        }
 
-    private RenderFragment RenderTotals() => __builder =>
+        decimal ScaleY(decimal v) => top + (maxVal - v) * plotHeight / (maxVal - minVal);
+        var zeroY = ScaleY(0m);
+        var slot = plotWidth / Math.Max(rows.Count, 1);
+        var barWidth = Math.Min(18m, slot * 0.68m);
+
+        var svg = new List<string>
+        {
+            $"<svg viewBox=\"0 0 {F(width)} {F(height)}\" width=\"100%\" height=\"374\" role=\"img\" aria-label=\"Combined projection by year\" style=\"border:1px solid #e0e0e0;border-radius:4px;background:#fff;\">"
+        };
+
+        const int ticks = 5;
+        for (var i = 0; i <= ticks; i++)
+        {
+            var ratio = i / (decimal)ticks;
+            var value = maxVal - (maxVal - minVal) * ratio;
+            var y = ScaleY(value);
+            svg.Add($"<line x1=\"{F(left)}\" y1=\"{F(y)}\" x2=\"{F(width - right)}\" y2=\"{F(y)}\" stroke=\"#E2E6EE\" stroke-width=\"1\"/>");
+            svg.Add($"<text x=\"{F(left - 8)}\" y=\"{F(y + 3)}\" text-anchor=\"end\" fill=\"#5C6475\" font-size=\"8\" font-family=\"Segoe UI, Arial, sans-serif\">{EscapeXml(CompactMoney(value))}</text>");
+        }
+
+        svg.Add($"<line x1=\"{F(left)}\" y1=\"{F(top)}\" x2=\"{F(left)}\" y2=\"{F(height - bottom)}\" stroke=\"#5C6475\" stroke-width=\"1\"/>");
+        svg.Add($"<line x1=\"{F(left)}\" y1=\"{F(zeroY)}\" x2=\"{F(width - right)}\" y2=\"{F(zeroY)}\" stroke=\"#5C6475\" stroke-width=\"1\"/>");
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            var cx = left + slot * i + slot / 2m;
+            var x = cx - barWidth / 2m;
+            var yStockTop = ScaleY(row.EndStock);
+            var yTotalTop = ScaleY(row.EndTotal);
+            var baseY = ScaleY(0m);
+
+            if (row.EndStock > 0m)
+            {
+                svg.Add($"<rect x=\"{F(x)}\" y=\"{F(yStockTop)}\" width=\"{F(barWidth)}\" height=\"{F(baseY - yStockTop)}\" fill=\"#C88A2E\"/>");
+            }
+            if (row.End401k > 0m)
+            {
+                svg.Add($"<rect x=\"{F(x)}\" y=\"{F(yTotalTop)}\" width=\"{F(barWidth)}\" height=\"{F(yStockTop - yTotalTop)}\" fill=\"#3E4967\"/>");
+            }
+
+            var showX = row.Year == 1 || row.Year == rows.Count || row.Year % 5 == 0;
+            if (showX)
+            {
+                var label = row.Age is { } age
+                    ? $"{row.Year.ToString(CultureInfo.CurrentCulture)} ({age.ToString(CultureInfo.CurrentCulture)})"
+                    : row.Year.ToString(CultureInfo.CurrentCulture);
+                svg.Add($"<text x=\"{F(cx)}\" y=\"{F(height - 8)}\" text-anchor=\"middle\" fill=\"#5C6475\" font-size=\"8\" font-family=\"Segoe UI, Arial, sans-serif\">{EscapeXml(label)}</text>");
+            }
+        }
+
+        var points = string.Join(" ", rows.Select((r, i) =>
+        {
+            var cx = left + slot * i + slot / 2m;
+            var savings = Math.Max(r.SavingsBalance, 0m);
+            return $"{F(cx)},{F(ScaleY(savings))}";
+        }));
+        svg.Add($"<polyline points=\"{points}\" fill=\"none\" stroke=\"#2E7D32\" stroke-width=\"2.2\"/>");
+
+        svg.Add("</svg>");
+        return string.Join(string.Empty, svg);
+    }
+
+    private static string CompactMoney(decimal value)
     {
-        var r401 = RatesK401();
-        var rStock = RatesStock();
-        <div class="k-card-header">
-            <FluentLabel Typo="Typography.H5">Totals &mdash; @Money(Balance401k + BalanceStock)</FluentLabel>
-        </div>
-        <p class="k-note">Combined year-1 withdrawal (401k + stock) for each rate scenario; grows @Pct(Cola)/yr.</p>
-        <table class="k-table">
-            <thead>
-                <tr>
-                    <th>Rate scenario</th>
-                    <th class="num">Total year-1 withdrawal</th>
-                </tr>
-            </thead>
-            <tbody>
-                @for (var i = 0; i < r401.Count; i++)
-                {
-                    var w401 = RetirementMath.AnnualWithdrawal(Balance401k, Years, r401[i].Rate, Cola);
-                    var wStock = RetirementMath.AnnualWithdrawal(BalanceStock, Years, rStock[i].Rate, Cola);
-                    var label = string.IsNullOrWhiteSpace(r401[i].Label) ? $"Scenario {i + 1}" : r401[i].Label;
-                    <tr>
-                        <td>@label</td>
-                        <td class="num k-strong">@Money(w401 + wStock)</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    };
+        var abs = Math.Abs(value);
+        if (abs >= 1_000_000m) return $"${value / 1_000_000m:0.#}M";
+        if (abs >= 1_000m) return $"${value / 1_000m:0.#}K";
+        return value.ToString("C0", CultureInfo.CurrentCulture);
+    }
+
+    private static string F(decimal value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private static string EscapeXml(string s) =>
+        s.Replace("&", "&amp;", StringComparison.Ordinal)
+         .Replace("<", "&lt;", StringComparison.Ordinal)
+         .Replace(">", "&gt;", StringComparison.Ordinal)
+         .Replace("\"", "&quot;", StringComparison.Ordinal);
 
     // ---- Age of the selected person at the start of a given projection year (year 1 = today's age) ----
 
@@ -719,20 +993,26 @@
     private IJSObjectReference? _pdfModule;
 
     private WhatIf401kProjection BuildProjection(string title, decimal balance,
-        IReadOnlyList<(string Label, decimal Rate)> rates)
+        IReadOnlyList<(string Label, decimal Rate)> rates, int startYear, int selectedIndex)
     {
         var rows = rates
             .Select(s =>
             {
-                var w = RetirementMath.AnnualWithdrawal(balance, Years, s.Rate, Cola);
+                var w = RetirementMath.AnnualWithdrawal(balance, Years, s.Rate, Cola, startYear);
                 return new WhatIf401kPdfRow(
                     s.Label, s.Rate, w,
                     balance > 0m ? w / balance * 100m : 0m,
-                    RetirementMath.TotalWithdrawn(balance, Years, s.Rate, Cola) - balance);
+                    RetirementMath.TotalWithdrawn(balance, Years, s.Rate, Cola, startYear) - balance);
             })
             .ToList();
 
-        return new WhatIf401kProjection(title, balance, rates[0].Rate, rates[^1].Rate, rows);
+        return new WhatIf401kProjection(
+            title,
+            balance,
+            rates[0].Rate,
+            rates[^1].Rate,
+            Math.Clamp(selectedIndex, 0, Math.Max(0, rows.Count - 1)),
+            rows);
     }
 
     private WhatIf401kPdfModel BuildPdfModel()
@@ -744,19 +1024,18 @@
 
         var coverage = BuildCoverageRows();
 
-        var incomes = _incomeItems
-            .Where(i => i.Include && i.Amount is > 0m && i.Years is > 0)
-            .Select(i => new WhatIf401kIncomeRow(i.Description, i.Amount!.Value, Math.Min(i.Years!.Value, Years)))
-            .ToList();
+        var incomes = new List<WhatIf401kIncomeRow>();
 
         var (first, last) = MsftHistoricalReturns.YearRange;
         return new WhatIf401kPdfModel(
             string.IsNullOrWhiteSpace(_personName) ? "—" : _personName,
             Years,
             Cola,
+            SavingsApy,
+            StartingSavingsBalance,
             MsftHistoricalReturns.AverageReturnPct, first, last,
-            BuildProjection("401k", Balance401k, r401),
-            BuildProjection("Microsoft stock", BalanceStock, rStock),
+            BuildProjection("401k", Balance401k, r401, StartYear401k, idx401),
+            BuildProjection("Microsoft stock", BalanceStock, rStock, StartYearStock, idxStock),
             ScenarioName(r401[idx401]), r401[idx401].Rate,
             ScenarioName(rStock[idxStock]), rStock[idxStock].Rate,
             coverage,

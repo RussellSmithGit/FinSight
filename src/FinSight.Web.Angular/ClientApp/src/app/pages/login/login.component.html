@@ -1,0 +1,40 @@
+<div class="login-wrap">
+  <div class="login-card">
+    <div class="login-logo-side">
+      <img class="login-logo" src="/images/Logo.png" alt="FinSight">
+    </div>
+    <div class="login-form-side">
+      <div class="login-title">Login</div>
+
+      <div *ngIf="hasError" class="message message-error">
+        Invalid username or password.
+      </div>
+
+      <div *ngIf="passkeyError" class="message message-error">
+        {{ passkeyError }}
+      </div>
+
+      <form method="post" action="/auth/login" class="login-form">
+        <input type="hidden" name="returnUrl" [value]="returnUrl">
+
+        <label for="userName">Username</label>
+        <input id="userName" name="userName" class="login-input" autocomplete="username" required autofocus>
+
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" class="login-input" autocomplete="current-password" required>
+
+        <button type="submit" class="login-btn">Sign in</button>
+      </form>
+
+      <div class="login-passkey">
+        <button
+          type="button"
+          class="login-btn login-btn--secondary"
+          [disabled]="passkeyBusy"
+          (click)="signInWithPasskey()">
+          {{ passkeyBusy ? 'Waiting for passkey...' : 'Sign in with a passkey' }}
+        </button>
+      </div>
+    </div>
+  </div>
+</div>

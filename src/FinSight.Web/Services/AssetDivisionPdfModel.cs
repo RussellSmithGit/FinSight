@@ -9,7 +9,9 @@ public sealed record AssetDivisionPdfModel(
     string? StockValuation,
     IReadOnlyList<AssetDivisionPdfUserRow> Users,
     IReadOnlyList<AssetDivisionPdfSlice> DivisionSlices,
-    IReadOnlyList<AssetDivisionPdfPersonBreakdown> PersonBreakdowns);
+    IReadOnlyList<AssetDivisionPdfCategoryColumn> CategoryColumns,
+    IReadOnlyList<AssetDivisionPdfPersonBreakdown> PersonBreakdowns,
+    string? ScenarioLabel);
 
 public sealed record AssetDivisionPdfUserRow(
     string UserName, string Color, decimal SharedValue, decimal PctOfDivision,
@@ -49,7 +51,8 @@ public sealed record AssetDivisionPdfCashAssetRow(
     decimal AssetTotal,
     decimal Percent,
     decimal Amount,
-    bool Excluded);
+    bool Excluded,
+    string? AssignedToUserName);
 
 public sealed record AssetDivisionPdfStockAssetRow(
     string AssetName,
@@ -60,6 +63,24 @@ public sealed record AssetDivisionPdfStockAssetRow(
     decimal PersonShares,
     decimal Amount,
     bool Excluded,
-    bool IsUnvestedStock);
+    bool IsUnvestedStock,
+    string? AssignedToUserName);
 
 public sealed record AssetDivisionPdfSlice(string Label, string Color, decimal Percent, decimal Value, string SvgPath);
+
+public sealed record AssetDivisionPdfCategoryColumn(
+    string Label,
+    string? SubLabel,
+    decimal TotalValue,
+    decimal HalfValue,
+    IReadOnlyList<AssetDivisionPdfCategoryUserPortion> UserPortions,
+    IReadOnlyList<AssetDivisionPdfCategorySubValue> SubValues);
+
+public sealed record AssetDivisionPdfCategoryUserPortion(
+    string UserName,
+    string Color,
+    decimal Value);
+
+public sealed record AssetDivisionPdfCategorySubValue(
+    string Label,
+    decimal Value);

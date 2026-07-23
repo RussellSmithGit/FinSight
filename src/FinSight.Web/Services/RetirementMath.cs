@@ -43,11 +43,33 @@ public static class RetirementMath
         return Math.Round((decimal)((double)balance / factor), 2);
     }
 
+    /// <summary>
+    /// Year-1 withdrawal when withdrawals begin at <paramref name="startYear"/> (1-based) within the
+    /// overall horizon. Years before start have no withdrawals and only compound growth.
+    /// </summary>
+    public static decimal AnnualWithdrawal(
+        decimal balance, int years, decimal annualRatePct, decimal colaPct, int startYear)
+    {
+        if (years <= 0 || balance <= 0m) return 0m;
+        var start = Math.Clamp(startYear, 1, years + 1);
+        if (start > years) return 0m;
+        if (start == 1) return AnnualWithdrawal(balance, years, annualRatePct, colaPct);
+
+        var r = annualRatePct / 100m;
+        var grown = balance;
+        for (var y = 1; y < start; y++)
+        {
+            grown = Math.Round(grown + grown * r, 2);
+        }
+        var activeYears = years - start + 1;
+        return AnnualWithdrawal(grown, activeYears, annualRatePct, colaPct);
+    }
+
     /// <summary>Total of every (growing) withdrawal across the whole drawdown schedule.</summary>
-    public static decimal TotalWithdrawn(decimal balance, int years, decimal annualRatePct, decimal colaPct = 0m)
+    public static decimal TotalWithdrawn(decimal balance, int years, decimal annualRatePct, decimal colaPct = 0m, int startYear = 1)
     {
         decimal total = 0m;
-        foreach (var row in Schedule(balance, years, annualRatePct, colaPct))
+        foreach (var row in Schedule(balance, years, annualRatePct, colaPct, startYear))
         {
             total += row.Withdrawal;
         }
@@ -55,26 +77,39 @@ public static class RetirementMath
     }
 
     /// <summary>Builds the year-by-year drawdown schedule for a single return rate, growing the withdrawal by COLA.</summary>
-    public static IReadOnlyList<RetirementYearRow> Schedule(decimal balance, int years, decimal annualRatePct, decimal colaPct = 0m)
+    public static IReadOnlyList<RetirementYearRow> Schedule(decimal balance, int years, decimal annualRatePct, decimal colaPct = 0m, int startYear = 1)
     {
         var rows = new List<RetirementYearRow>(Math.Max(years, 0));
         if (years <= 0 || balance <= 0m) return rows;
 
-        var first = AnnualWithdrawal(balance, years, annualRatePct, colaPct);
+        var start = Math.Clamp(startYear, 1, years + 1);
         var r = annualRatePct / 100m;
         var g = (double)(colaPct / 100m);
-        var start = balance;
-        for (var y = 1; y <= years; y++)
+        var current = balance;
+
+        for (var y = 1; y < start && y <= years; y++)
         {
-            // Final year drains whatever remains so the schedule ends cleanly at zero.
-            var w = y == years
-                ? Math.Round(start + start * r, 2)
+            var ending = current + current * r;
+            rows.Add(new RetirementYearRow(y, Math.Round(current, 2), 0m, Math.Round(ending, 2)));
+            current = ending;
+        }
+
+        if (start > years) return rows;
+
+        var activeYears = years - start + 1;
+        var first = AnnualWithdrawal(current, activeYears, annualRatePct, colaPct);
+        var activeStart = current;
+        for (var y = 1; y <= activeYears; y++)
+        {
+            var absoluteYear = start + y - 1;
+            var w = y == activeYears
+                ? Math.Round(activeStart + activeStart * r, 2)
                 : Math.Round(first * (decimal)Math.Pow(1 + g, y - 1), 2);
             if (w < 0m) w = 0m;
-            var ending = start + start * r - w;
-            if (y == years && Math.Abs(ending) < 0.01m) ending = 0m;
-            rows.Add(new RetirementYearRow(y, Math.Round(start, 2), w, Math.Round(ending, 2)));
-            start = ending;
+            var ending = activeStart + activeStart * r - w;
+            if (y == activeYears && Math.Abs(ending) < 0.01m) ending = 0m;
+            rows.Add(new RetirementYearRow(absoluteYear, Math.Round(activeStart, 2), w, Math.Round(ending, 2)));
+            activeStart = ending;
         }
         return rows;
     }
@@ -101,13 +136,14 @@ public static class RetirementMath
     /// </summary>
     public static IReadOnlyList<CombinedYearRow> CombinedSchedule(
         decimal balance401k, decimal rate401kPct,
-        decimal balanceStock, decimal rateStockPct, int years, decimal colaPct = 0m)
+        decimal balanceStock, decimal rateStockPct, int years, decimal colaPct = 0m,
+        int startYear401k = 1, int startYearStock = 1)
     {
         var rows = new List<CombinedYearRow>(Math.Max(years, 0));
         if (years <= 0) return rows;
 
-        var a = Schedule(balance401k, years, rate401kPct, colaPct);
-        var s = Schedule(balanceStock, years, rateStockPct, colaPct);
+        var a = Schedule(balance401k, years, rate401kPct, colaPct, startYear401k);
+        var s = Schedule(balanceStock, years, rateStockPct, colaPct, startYearStock);
         for (var i = 0; i < years; i++)
         {
             var k = i < a.Count ? a[i] : null;
@@ -132,8 +168,33 @@ public static class RetirementMath
     /// </summary>
     public static IReadOnlyList<RetirementYearRow> ScheduleWithIncome(
         decimal balance, int years, decimal annualRatePct, decimal colaPct,
-        IReadOnlyList<IncomeStream> incomes)
+        IReadOnlyList<IncomeStream> incomes, int startYear = 1)
     {
+        var start = Math.Clamp(startYear, 1, years + 1);
+        if (start > 1)
+        {
+            var preRate = annualRatePct / 100m;
+            var preRows = new List<RetirementYearRow>(Math.Max(years, 0));
+            var current = balance;
+            for (var y = 1; y < start && y <= years; y++)
+            {
+                var ending = current + current * preRate;
+                preRows.Add(new RetirementYearRow(y, Math.Round(current, 2), 0m, Math.Round(ending, 2)));
+                current = ending;
+            }
+            if (start > years) return preRows;
+
+            var shiftedIncomes = incomes?
+                .Where(i => i.AnnualAmount > 0m && i.Years >= start)
+                .Select(i => new IncomeStream(i.AnnualAmount, i.Years - start + 1))
+                .ToList()
+                ?? new List<IncomeStream>();
+
+            var activeRows = ScheduleWithIncome(current, years - start + 1, annualRatePct, colaPct, shiftedIncomes, 1);
+            preRows.AddRange(activeRows.Select(rw => rw with { Year = rw.Year + start - 1 }));
+            return preRows;
+        }
+
         var active = incomes?.Where(i => i.AnnualAmount > 0m && i.Years > 0).ToList();
         if (active is null || active.Count == 0)
         {
@@ -172,7 +233,7 @@ public static class RetirementMath
         }
         var extra = denom > 1e-12 ? pvSkipped / denom : 0;
 
-        var start = balance;
+        var runningBalance = balance;
         for (var y = 1; y <= years; y++)
         {
             var baseWithdrawal = (double)w1 * Math.Pow(1 + g, y - 1);
@@ -182,13 +243,13 @@ public static class RetirementMath
 
             // Final year drains whatever remains so the schedule ends cleanly at zero.
             var w = y == years
-                ? Math.Round(start + start * rDec, 2)
+                ? Math.Round(runningBalance + runningBalance * rDec, 2)
                 : Math.Round((decimal)a, 2);
             if (w < 0m) w = 0m;
-            var ending = start + start * rDec - w;
+            var ending = runningBalance + runningBalance * rDec - w;
             if (y == years && Math.Abs(ending) < 0.01m) ending = 0m;
-            rows.Add(new RetirementYearRow(y, Math.Round(start, 2), w, Math.Round(ending, 2)));
-            start = ending;
+            rows.Add(new RetirementYearRow(y, Math.Round(runningBalance, 2), w, Math.Round(ending, 2)));
+            runningBalance = ending;
         }
         return rows;
     }
@@ -201,11 +262,12 @@ public static class RetirementMath
     public static IReadOnlyList<CombinedYearRow> CombinedScheduleWithIncome(
         decimal balance401k, decimal rate401kPct,
         decimal balanceStock, decimal rateStockPct, int years, decimal colaPct,
-        IReadOnlyList<IncomeStream> incomes)
+        IReadOnlyList<IncomeStream> incomes, int startYear401k = 1, int startYearStock = 1)
     {
         if (incomes is null || incomes.Count == 0)
         {
-            return CombinedSchedule(balance401k, rate401kPct, balanceStock, rateStockPct, years, colaPct);
+            return CombinedSchedule(
+                balance401k, rate401kPct, balanceStock, rateStockPct, years, colaPct, startYear401k, startYearStock);
         }
 
         var rows = new List<CombinedYearRow>(Math.Max(years, 0));
@@ -224,8 +286,8 @@ public static class RetirementMath
             }
         }
 
-        var a = ScheduleWithIncome(balance401k, years, rate401kPct, colaPct, inc401);
-        var s = ScheduleWithIncome(balanceStock, years, rateStockPct, colaPct, incStock);
+        var a = ScheduleWithIncome(balance401k, years, rate401kPct, colaPct, inc401, startYear401k);
+        var s = ScheduleWithIncome(balanceStock, years, rateStockPct, colaPct, incStock, startYearStock);
         for (var i = 0; i < years; i++)
         {
             var k = i < a.Count ? a[i] : null;

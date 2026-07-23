@@ -21,10 +21,33 @@
                           IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.Add())">Add category</FluentButton>
             @if (_categories.Count > 0)
             {
+                <FluentSelect TOption="string" Class="cat-expense-year-select" Label="Expense year"
+                              Value="@_expensePdfYearKey"
+                              ValueChanged="@OnExpensePdfYearChanged">
+                    @foreach (var year in _expensePdfYears)
+                    {
+                        <FluentOption Value="@year.ToString()">@year</FluentOption>
+                    }
+                </FluentSelect>
+                <FluentSelect TOption="string" Class="cat-expense-year-select" Label="Projected year"
+                              Value="@_expenseProjectionYearKey"
+                              ValueChanged="@OnExpenseProjectionYearChanged">
+                    @foreach (var year in ExpenseProjectionYearOptions())
+                    {
+                        <FluentOption Value="@year.ToString()">@year</FluentOption>
+                    }
+                </FluentSelect>
+                <FluentNumberField TValue="decimal?" Label="COL increase (%/yr)"
+                                   @bind-Value="_expenseProjectionColaPct"
+                                   Min="0" Step="0.25m" Style="width:180px;" />
                 <FluentButton Appearance="Appearance.Neutral" OnClick="OpenPdfAsync"
                               IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open PDF</FluentButton>
                 <FluentButton Appearance="Appearance.Neutral" OnClick="DownloadPdfAsync"
                               IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ArrowDownload())">Download PDF</FluentButton>
+                <FluentButton Appearance="Appearance.Neutral" OnClick="OpenExpenseOnlyPdfAsync"
+                              IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.WindowNew())">Open Expense Projection PDF</FluentButton>
+                <FluentButton Appearance="Appearance.Neutral" OnClick="DownloadExpenseOnlyPdfAsync"
+                              IconStart="@(new Microsoft.FluentUI.AspNetCore.Components.Icons.Regular.Size20.ArrowDownload())">Download Expense Projection PDF</FluentButton>
             }
         </div>
     }
@@ -289,6 +312,10 @@ else
     private List<Transaction> _categoryTransactions = new();
     private bool _catLoading;
     private bool _txLoading;
+    private string _expensePdfYearKey = DateTime.Today.Year.ToString();
+    private List<int> _expensePdfYears = new();
+    private string _expenseProjectionYearKey = DateTime.Today.Year.ToString();
+    private decimal? _expenseProjectionColaPct = 3m;
 
     private readonly PaginationState _catPagination = new() { ItemsPerPage = 10 };
     private readonly PaginationState _txPagination = new() { ItemsPerPage = 10 };
@@ -314,6 +341,14 @@ else
     private static string PurchaseKindLabel(PurchaseKind kind) => TransactionLabels.FrequencyLabel(kind);
     private static readonly GridSort<Transaction> _typeSort = GridSort<Transaction>.ByAscending(t => t.PurchaseKind);
     private static readonly GridSort<Transaction> _forSort = GridSort<Transaction>.ByAscending(t => t.ForKind);
+    private enum CategoryPdfSectionKind
+    {
+        Expense,
+        Transfer,
+        IncomeCredit
+    }
+
+    private sealed record CategoryPdfMeta(string Name, string? TypeName, CategoryPriority? Priority, decimal Total);
 
     // Click-to-edit state for the inline Type/For/Category editors on the per-category transaction
     // grid. Only the single (_editRowId, _editCol) cell renders a live <select>; see Transactions.razor.
@@ -375,7 +410,34 @@ else
             _userId = id;
             _users = (await UserRepo.GetAllAsync()).ToList();
             _categoryTypes = (await CategoryRepo.GetTypesAsync()).ToList();
+            var stats = await TransactionRepo.GetFilterStatsAsync(null, _userId, CancellationToken.None);
+            var minYear = stats.MinDate?.Year ?? DateTime.Today.Year;
+            var maxYear = stats.MaxDate?.Year ?? DateTime.Today.Year;
+            _expensePdfYears = Enumerable.Range(minYear, maxYear - minYear + 1).Reverse().ToList();
+            _expensePdfYearKey = maxYear.ToString();
+            _expenseProjectionYearKey = (maxYear + 1).ToString();
             await LoadAsync();
+        }
+    }
+
+    private void OnExpensePdfYearChanged(string? value)
+    {
+        if (int.TryParse(value, out var year))
+        {
+            _expensePdfYearKey = year.ToString();
+            if (ExpenseProjectedYear() < year)
+            {
+                _expenseProjectionYearKey = year.ToString();
+            }
+        }
+    }
+
+    private void OnExpenseProjectionYearChanged(string? value)
+    {
+        if (int.TryParse(value, out var year))
+        {
+            var baseYear = ExpenseBaseYear();
+            _expenseProjectionYearKey = Math.Max(baseYear, year).ToString();
         }
     }
 
@@ -628,14 +690,219 @@ else
 
     private IJSObjectReference? _pdfModule;
 
-    private CategorySummaryPdfModel BuildPdfModel()
+    private async Task<CategorySummaryPdfModel> BuildPdfModelAsync()
     {
-        var rows = _categories
-            .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(c => new CategorySummaryPdfRow(c.Name, c.CategoryTypeName, c.TransactionCount, c.Total))
-            .ToList();
+        var expenseYear = int.TryParse(_expensePdfYearKey, out var y) ? y : DateTime.Today.Year;
+        var expenseFrom = new DateTime(expenseYear, 1, 1);
+        var expenseTo = new DateTime(expenseYear, 12, 31);
+
+        var allCellsTask = TransactionRepo.GetReportCategoryMatrixAsync(_userId, null, null, CancellationToken.None);
+        var expenseCellsTask = TransactionRepo.GetReportCategoryMatrixAsync(_userId, expenseFrom, expenseTo, CancellationToken.None);
+        await Task.WhenAll(allCellsTask, expenseCellsTask);
+
+        var allCells = allCellsTask.Result;
+        var expenseCells = expenseCellsTask.Result;
+        var categoryMeta = _categories.ToDictionary(
+            c => c.CategoryId,
+            c => new CategoryPdfMeta(c.Name, c.CategoryTypeName, c.PriorityLevel, c.Total));
+
+        var people = _users.OrderBy(u => u.UserId).Take(2).ToList();
+        var person1 = people.ElementAtOrDefault(0);
+        var person2 = people.ElementAtOrDefault(1);
+
+        var sections = new List<CategorySummaryPdfSection>
+        {
+            new(
+                "Expenses",
+                $"Transactions posted in {expenseYear}",
+                BuildSectionRows(expenseCells, categoryMeta, CategoryPdfSectionKind.Expense, person1?.UserId, person2?.UserId)),
+            new(
+                "Transfers",
+                "All posted dates",
+                BuildSectionRows(allCells, categoryMeta, CategoryPdfSectionKind.Transfer, person1?.UserId, person2?.UserId)),
+            new(
+                "Income / Credit",
+                "All posted dates",
+                BuildSectionRows(allCells, categoryMeta, CategoryPdfSectionKind.IncomeCredit, person1?.UserId, person2?.UserId))
+        };
+
         var ownerName = _users.FirstOrDefault(u => u.UserId == _userId)?.FullName ?? "All categories";
-        return new CategorySummaryPdfModel(ownerName, rows);
+        return new CategorySummaryPdfModel(
+            ownerName,
+            person1?.FullName ?? "Person 1",
+            person2?.FullName ?? "Person 2",
+            expenseYear,
+            sections);
+    }
+
+    private static List<CategorySummaryPdfRow> BuildSectionRows(
+        IReadOnlyList<ReportCategoryCell> cells,
+        IReadOnlyDictionary<int, CategoryPdfMeta> categoryMeta,
+        CategoryPdfSectionKind sectionKind,
+        int? person1UserId,
+        int? person2UserId)
+    {
+        return cells
+            .GroupBy(c => c.CategoryId)
+            .Select(group =>
+            {
+                var totalAmount = group.Sum(c => c.Amount);
+                var txnCount = group.Sum(c => c.TxnCount);
+                var first = group.First();
+                CategoryPdfMeta? meta = null;
+                if (group.Key is int cid)
+                {
+                    categoryMeta.TryGetValue(cid, out meta);
+                }
+
+                return new
+                {
+                    Section = ResolveSectionKind(meta, totalAmount),
+                    Row = new CategorySummaryPdfRow(
+                        meta?.Name ?? first.CategoryName ?? "Uncategorized",
+                        meta?.Priority,
+                        txnCount,
+                        totalAmount,
+                        group.Sum(c => AmountForUser(c, person1UserId)),
+                        group.Sum(c => AmountForUser(c, person2UserId)))
+                };
+            })
+            .Where(x => x.Section == sectionKind)
+            .Select(x => x.Row)
+            .OrderBy(r => PrioritySortOrder(r.Priority))
+            .ThenBy(r => r.Category, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static CategoryPdfSectionKind ResolveSectionKind(CategoryPdfMeta? meta, decimal rowTotal)
+    {
+        var type = meta?.TypeName?.Trim();
+        if (string.Equals(type, "Expense", StringComparison.OrdinalIgnoreCase))
+        {
+            return CategoryPdfSectionKind.Expense;
+        }
+        if (string.Equals(type, "Transfer", StringComparison.OrdinalIgnoreCase))
+        {
+            return CategoryPdfSectionKind.Transfer;
+        }
+        if (!string.IsNullOrWhiteSpace(type))
+        {
+            return CategoryPdfSectionKind.IncomeCredit;
+        }
+
+        var fallbackTotal = rowTotal == 0m ? meta?.Total ?? 0m : rowTotal;
+        return fallbackTotal < 0m ? CategoryPdfSectionKind.Expense : CategoryPdfSectionKind.IncomeCredit;
+    }
+
+    private static decimal AmountForUser(ReportCategoryCell cell, int? userId)
+    {
+        if (userId is null)
+        {
+            return 0m;
+        }
+
+        return cell.ForKind switch
+        {
+            TransactionForKind.Both => cell.Amount,
+            TransactionForKind.All => cell.Amount,
+            TransactionForKind.Split5050 => cell.Amount * 0.5m,
+            TransactionForKind.User when cell.ForUserId == userId => cell.Amount,
+            _ => 0m
+        };
+    }
+
+    private static int PrioritySortOrder(CategoryPriority? priority) => priority switch
+    {
+        CategoryPriority.Required => 1,
+        CategoryPriority.NeedToHave => 2,
+        CategoryPriority.NiceToHave => 3,
+        CategoryPriority.WantToHave => 4,
+        CategoryPriority.Luxury => 5,
+        _ => 6
+    };
+
+    private static string PdfFileName() =>
+        $"FinSight-Category-Summary-{DateTime.Now:yyyyMMdd}.pdf";
+
+    private static string ExpenseOnlyPdfFileName(int baseYear, int projectedYear) =>
+        $"FinSight-Category-Expense-COL-Projection-{baseYear}-to-{projectedYear}-{DateTime.Now:yyyyMMdd}.pdf";
+
+    private static bool HasAnyPdfRows(CategorySummaryPdfModel model) =>
+        model.Sections.Any(section => section.Rows.Count > 0);
+
+    private async Task<CategorySummaryPdfModel?> BuildPdfModelOrWarnAsync()
+    {
+        var model = await BuildPdfModelAsync();
+        if (HasAnyPdfRows(model))
+        {
+            return model;
+        }
+
+        ToastService.ShowWarning("No category transactions were found for the selected PDF filters.");
+        return null;
+    }
+
+    private async Task<CategorySummaryPdfModel> BuildExpenseOnlyPdfModelAsync()
+    {
+        var expenseYear = ExpenseBaseYear();
+        var projectedYear = ExpenseProjectedYear();
+        var colaPct = Math.Max(0m, _expenseProjectionColaPct ?? 0m);
+        var projectionFactor = ColProjectionFactor(expenseYear, projectedYear, colaPct);
+        var expenseFrom = new DateTime(expenseYear, 1, 1);
+        var expenseTo = new DateTime(expenseYear, 12, 31);
+        var expenseCells = await TransactionRepo.GetReportCategoryMatrixAsync(_userId, expenseFrom, expenseTo, CancellationToken.None);
+
+        var categoryMeta = _categories.ToDictionary(
+            c => c.CategoryId,
+            c => new CategoryPdfMeta(c.Name, c.CategoryTypeName, c.PriorityLevel, c.Total));
+
+        var people = _users.OrderBy(u => u.UserId).Take(2).ToList();
+        var person1 = people.ElementAtOrDefault(0);
+        var person2 = people.ElementAtOrDefault(1);
+
+        var projectedRows = BuildSectionRows(
+                expenseCells,
+                categoryMeta,
+                CategoryPdfSectionKind.Expense,
+                person1?.UserId,
+                person2?.UserId)
+            .Select(r => r with
+            {
+                Total = r.Total * projectionFactor,
+                Person1Total = r.Person1Total * projectionFactor,
+                Person2Total = r.Person2Total * projectionFactor
+            })
+            .ToList();
+
+        var sections = new List<CategorySummaryPdfSection>
+        {
+            new(
+                "Expenses",
+                $"Projected from {expenseYear} to {projectedYear} at {colaPct:0.##}% COL",
+                projectedRows)
+        };
+
+        var ownerName = _users.FirstOrDefault(u => u.UserId == _userId)?.FullName ?? "All categories";
+        return new CategorySummaryPdfModel(
+            ownerName,
+            person1?.FullName ?? "Person 1",
+            person2?.FullName ?? "Person 2",
+            expenseYear,
+            sections,
+            "FinSight — Category Expense COL Projection",
+            $"{projectedRows.Count} categories · {ownerName} · Base {expenseYear} → Projected {projectedYear} @ {colaPct:0.##}% COL");
+    }
+
+    private async Task<CategorySummaryPdfModel?> BuildExpenseOnlyPdfModelOrWarnAsync()
+    {
+        var model = await BuildExpenseOnlyPdfModelAsync();
+        if (HasAnyPdfRows(model))
+        {
+            return model;
+        }
+
+        ToastService.ShowWarning("No expense category transactions were found for the selected year.");
+        return null;
     }
 
     private async Task<IJSObjectReference> PdfModuleAsync() =>
@@ -643,21 +910,98 @@ else
 
     private async Task DownloadPdfAsync()
     {
-        var bytes = Pdf.Generate(BuildPdfModel());
+        var model = await BuildPdfModelOrWarnAsync();
+        if (model is null)
+        {
+            return;
+        }
+
+        var bytes = Pdf.Generate(model);
         var module = await PdfModuleAsync();
         using var stream = new MemoryStream(bytes);
         using var streamRef = new DotNetStreamReference(stream);
         await module.InvokeVoidAsync("downloadFromStream",
-            $"FinSight-Category-Summary-{DateTime.Now:yyyyMMdd}.pdf", streamRef);
+            PdfFileName(), streamRef);
+    }
+
+    private async Task DownloadExpenseOnlyPdfAsync()
+    {
+        var model = await BuildExpenseOnlyPdfModelOrWarnAsync();
+        if (model is null)
+        {
+            return;
+        }
+
+        var bytes = Pdf.Generate(model);
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        var baseYear = ExpenseBaseYear();
+        var projectedYear = ExpenseProjectedYear();
+        await module.InvokeVoidAsync("downloadFromStream",
+            ExpenseOnlyPdfFileName(baseYear, projectedYear), streamRef);
     }
 
     private async Task OpenPdfAsync()
     {
-        var bytes = Pdf.Generate(BuildPdfModel());
+        var model = await BuildPdfModelOrWarnAsync();
+        if (model is null)
+        {
+            return;
+        }
+
+        var bytes = Pdf.Generate(model);
         var module = await PdfModuleAsync();
         using var stream = new MemoryStream(bytes);
         using var streamRef = new DotNetStreamReference(stream);
         await module.InvokeVoidAsync("openFromStream", streamRef);
+    }
+
+    private async Task OpenExpenseOnlyPdfAsync()
+    {
+        var model = await BuildExpenseOnlyPdfModelOrWarnAsync();
+        if (model is null)
+        {
+            return;
+        }
+
+        var bytes = Pdf.Generate(model);
+        var module = await PdfModuleAsync();
+        using var stream = new MemoryStream(bytes);
+        using var streamRef = new DotNetStreamReference(stream);
+        await module.InvokeVoidAsync("openFromStream", streamRef);
+    }
+
+    private int ExpenseBaseYear() =>
+        int.TryParse(_expensePdfYearKey, out var y) ? y : DateTime.Today.Year;
+
+    private int ExpenseProjectedYear()
+    {
+        var baseYear = ExpenseBaseYear();
+        if (!int.TryParse(_expenseProjectionYearKey, out var year))
+        {
+            return baseYear;
+        }
+        return Math.Max(baseYear, year);
+    }
+
+    private IEnumerable<int> ExpenseProjectionYearOptions()
+    {
+        var start = ExpenseBaseYear();
+        const int horizonYears = 40;
+        return Enumerable.Range(start, horizonYears + 1);
+    }
+
+    private static decimal ColProjectionFactor(int baseYear, int projectedYear, decimal colaPct)
+    {
+        var years = Math.Max(0, projectedYear - baseYear);
+        var rate = colaPct / 100m;
+        var factor = 1m;
+        for (var i = 0; i < years; i++)
+        {
+            factor *= 1m + rate;
+        }
+        return factor;
     }
 
     public async ValueTask DisposeAsync()

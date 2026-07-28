@@ -206,7 +206,7 @@ public sealed class AssetDivisionPdfService
             {
                 if (sideBySideBreakdown)
                 {
-                    col.Item().Text("Category allocation details").FontSize(11).SemiBold().FontColor(HeadColor);
+                    col.Item().Text("Asset Allocation Summary").FontSize(11).SemiBold().FontColor(HeadColor);
                 }
                 ComposeCategoryAllocationTable(col, model);
             }
@@ -313,7 +313,7 @@ public sealed class AssetDivisionPdfService
             var right = i + 1 < people.Count ? people[i + 1] : null;
 
             col.Item().PageBreak();
-            col.Item().Text("Breakdown by category, per person — detail tables")
+            col.Item().Text("Breakdown by category and asset, per person — detail tables")
                 .FontSize(13).Bold().FontColor(HeadColor);
             col.Item().Text(right is null
                     ? left.UserName
@@ -641,6 +641,8 @@ public sealed class AssetDivisionPdfService
             table.ColumnsDefinition(c =>
             {
                 c.RelativeColumn(2.4f);
+                c.RelativeColumn(1.4f);
+                c.RelativeColumn(1.4f);
                 if (hasTwoUsers)
                 {
                     c.RelativeColumn(1.4f); // user 1
@@ -654,13 +656,13 @@ public sealed class AssetDivisionPdfService
                         c.RelativeColumn(1.4f);
                     }
                 }
-                c.RelativeColumn(1.4f);
-                c.RelativeColumn(1.4f);
             });
 
             table.Header(header =>
             {
                 header.Cell().Element(HeaderBorder).Text("Category").Bold();
+                header.Cell().Element(HeaderBorder).AlignRight().Text("Total").Bold();
+                header.Cell().Element(HeaderBorder).AlignRight().Text("50% marker").Bold();
                 if (hasTwoUsers)
                 {
                     header.Cell().Element(HeaderBorder).AlignRight().Text(model.Users[0].UserName).Bold();
@@ -674,8 +676,6 @@ public sealed class AssetDivisionPdfService
                         header.Cell().Element(HeaderBorder).AlignRight().Text(u.UserName).Bold();
                     }
                 }
-                header.Cell().Element(HeaderBorder).AlignRight().Text("50% marker").Bold();
-                header.Cell().Element(HeaderBorder).AlignRight().Text("Total").Bold();
             });
 
             var zebra = false;
@@ -691,6 +691,8 @@ public sealed class AssetDivisionPdfService
                     }
                 });
 
+                MoneyCell(table, category.TotalValue, bg);
+                MoneyCell(table, category.HalfValue, bg);
                 if (hasTwoUsers)
                 {
                     var u1 = category.UserPortions.FirstOrDefault(p => string.Equals(p.UserName, model.Users[0].UserName, StringComparison.Ordinal))?.Value ?? 0m;
@@ -711,13 +713,15 @@ public sealed class AssetDivisionPdfService
                     }
                 }
 
-                MoneyCell(table, category.HalfValue, bg);
-                MoneyCell(table, category.TotalValue, bg);
 
                 zebra = !zebra;
             }
 
             table.Cell().Element(TotalBorder).Text("Total").Bold();
+
+            MoneyTotalCell(table, model.CategoryColumns.Sum(c => c.TotalValue));
+            MoneyTotalCell(table, model.CategoryColumns.Sum(c => c.HalfValue));
+
             if (hasTwoUsers)
             {
                 var total1 = model.CategoryColumns.Sum(c =>
@@ -737,10 +741,12 @@ public sealed class AssetDivisionPdfService
                     MoneyTotalCell(table, total);
                 }
             }
-            MoneyTotalCell(table, model.CategoryColumns.Sum(c => c.HalfValue));
-            MoneyTotalCell(table, model.CategoryColumns.Sum(c => c.TotalValue));
 
             table.Cell().Element(DeltaBorder).Text("Delta").Italic().FontColor(MutedTextColor);
+
+            DeltaTextCell(table, string.Empty, right: true);
+            DeltaTextCell(table, string.Empty, right: true);
+
             if (hasTwoUsers)
             {
                 var total1 = model.CategoryColumns.Sum(c =>
@@ -770,8 +776,6 @@ public sealed class AssetDivisionPdfService
                     }
                 }
             }
-            DeltaTextCell(table, string.Empty, right: true);
-            DeltaTextCell(table, string.Empty, right: true);
         });
     }
 
